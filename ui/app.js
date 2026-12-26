@@ -48,8 +48,93 @@ const btn = (act, key, label = '', title = '', cls = '', val = '') =>
 const send = (action, extra = {}) => window.ipc.postMessage(JSON.stringify({ action, ...extra }))
 const tabNames = ['游戏库', '游玩记录', '存档管理', '回忆相册'],
   tabIcons = ['lib', 'time', 'save', 'photos']
+let steamTask = '',
+  steamError = '',
+  startupSync = false,
+  steamMode = '',
+  candidatesFor = '',
+  knownFolders = []
+const cloudOnly = (g) => g.platform === 'Steam' && !g.dir
+const lastTime = (g) => Math.max(g.last, g.steam_last || 0)
+const playTime = (g) => (g.steam_minutes == null ? g.seconds : g.steam_minutes * 60)
+function launchAction(g, cls = '', text = '启动游戏') {
+  if (cloudOnly(g)) return btn('install', 'down', '安装游戏', '在 Steam 中安装', cls, g.id)
+  return btn('launch', 'play', launchId === g.id ? '启动中…' : text, '启动 ' + g.name, cls, g.id)
+}
+function steamPanel() {
+  modal = 'steam'
+  const a = db.steam
+  let body = `<div class="steamHead">${ico('steam', 34)}<div><h3>${a.id ? esc(a.nickname || 'Steam 玩家') : '连接 Steam'}</h3><small>${a.id ? esc(a.id) + ' · ' + (a.verified ? '网页已验证' : '本机客户端') : '同步游戏库与 Steam 累计时长'}</small></div></div>`
+  if (steamTask) {
+    body += `<div class="subbar"><b>${steamTask === 'browser' ? '请在系统浏览器完成 Steam 登录' : '正在同步游戏库…'}</b><div class="space"></div>${btn('cancelSteam', '', '取消')}</div><p>可以关闭此面板，任务会在后台继续。</p>`
+  } else if (!a.id) {
+    body += `<div class="actions">${btn('bindClient', 'steam', '绑定已登录的客户端', '', 'primary')}${btn('openSteam', '', '打开 Steam')}</div>
+ <p>读取本机当前 Steam 账号、缓存的游戏名称和时长，无需密钥。未玩过的游戏可能不在缓存中。</p>
+ <div class="actions">${btn('bindBrowser', 'right', '通过 Steam 网页登录')}</div>
+ <p>使用系统浏览器在 Steam 官网验证身份，不向 GameVault 提交账号密码。登录后会尝试匹配本机缓存。同步完整游戏库还需个人 Web API Key。</p>`
+  } else {
+    const total = db.games.filter((g) => g.in_library).reduce((n, g) => n + (g.steam_minutes || 0), 0)
+    body += `<div class="subbar"><b>${a.count} 款游戏 · Steam ${(total / 60).toFixed(1)} 小时</b><div class="space"></div>${btn('steamSync', 'scan', '立即同步', '', 'primary')}</div>
+ <p>${a.web ? 'Steam Web API' : '本机缓存'} · ${a.synced ? '上次同步 ' + date(a.synced) : '尚无游戏记录'}<br>下次启动时自动同步。Steam 时长与本地计时分开保留。</p>
+ <div class="actions">${btn('showSteam', '', '查看同步游戏')}${btn('unlink', '', '解除绑定', '', 'danger')}</div>
+ <details ${!a.count || steamError ? 'open' : ''}><summary>${a.web ? '更换密钥' : '同步完整游戏库 · 可选'}</summary>
+ <p>填写你自己的 Steam Web API Key，可获取该账号可见的已拥有游戏和时长。密钥验证通过后由 Windows 加密保存在本机，解除绑定时移除。</p>
+ <input type="password" id="steamKey" maxlength="32" autocomplete="off" spellcheck="false" placeholder="32 位 Steam Web API Key">
+ <div class="actions">${btn('keySync', 'check', '验证并同步', '', 'primary')}${btn('steamKeyPage', '', 'Steam 密钥页面 ↗')}</div></details>`
+  }
+  if (steamError) body += '<p class="syncError">' + esc(steamError) + '</p>'
+  dialog('Steam 绑定', body, 'steamPanel')
+}
+function syncSteam(method, token = '', background = false) {
+  if (steamTask) return
+  steamTask = method
+  steamError = ''
+  if (!background || modal === 'steam') steamPanel()
+  send('bindSteam', { method, token })
+}
+window.steamDone = (msg) => {
+  steamTask = ''
+  steamError = msg
+  if (modal === 'steam') steamPanel()
+  else if (msg) toast(msg)
+}
+function lookup() {
+  if (!$('#suggestions') || !selected) return
+  candidatesFor = selected
+  knownFolders = []
+  $('#suggestions').innerHTML = '<p>正在检查 Steam 云存档规则和本机目录…</p>'
+  send('findSaves', { id: selected })
+}
+window.candidates = (id, items) => {
+  if (id !== selected || id !== candidatesFor || !$('#suggestions')) return
+  knownFolders = items
+  const g = game(id)
+  const rows = items
+    .map(
+      (
+        c,
+      ) => `<div class="candidate"><div><b>${esc(c.source)}</b> <small>${c.count}${c.limited ? '+' : ''} 个文件 · ${date(c.modified)}</small><code>${esc(c.path)}</code></div>
+ ${btn('showSave', 'folder', '', '打开目录', '', c.token)}
+ ${g.save === c.path ? '<span class="lit">已关联</span>' : btn('adoptSave', 'check', '使用此目录', '', 'primary', c.token)}</div>`,
+    )
+    .join('')
+  $('#suggestions').innerHTML =
+    `<div class="subbar"><b>找到 ${items.length} 个候选目录</b><div class="space"></div>${btn('findSaves', 'scan', '重新查找')}</div>${rows || '<p>未找到有文件的存档目录。可先运行游戏并保存一次，或手动选择文件夹。</p>'}${items.length ? '<p>云同步目录也可能包含配置文件。请核对目录后再关联，关联不会写入存档。</p>' : ''}`
+}
+function adopt(token) {
+  const candidate = knownFolders.find((c) => c.token === token)
+  if (!candidate || candidatesFor !== selected) return
+  if (game(selected).save) {
+    modal = 'confirm'
+    dialog(
+      '更换存档目录',
+      `<p>将关联以下目录，保留原有备份和文件。</p><p>${esc(candidate.path)}</p><div class="actions"><div class="space"></div>${btn('dismiss', '', '取消')}${btn('applySave', 'check', '确认更换', '', 'primary', token)}</div>`,
+    )
+  } else job('adoptSave', { id: selected, token })
+}
+
 const game = (id) => db.games.find((g) => g.id === id),
-  all = () => db.games.filter((g) => !g.hidden)
+  all = () => db.games.filter((g) => !g.hidden && (!cloudOnly(g) || g.in_library))
 const dur = (t) =>
   t >= 3600
     ? `${Math.floor(t / 3600)} 时 ${Math.floor((t % 3600) / 60)} 分`
@@ -108,6 +193,7 @@ window.done = (msg) => {
 }
 function job(action, extra = {}) {
   if (pending) return toast('上一项操作正在进行')
+  if (action === 'launch' && game(extra.id) && cloudOnly(game(extra.id))) return job('steamInstall', extra)
   if (action === 'launch') {
     if (launchId === extra.id) return toast('已发送启动请求，请稍候')
     launchId = extra.id
@@ -133,7 +219,7 @@ function nav() {
   }
   header.innerHTML = `<div class="brand">${logo()}<b>GAME<span>VAULT</span></b></div>
  <nav>${tabNames.map((s, i) => btn('tab', tabIcons[i], s, '', tab === i ? 'on' : '', i)).join('')}</nav><div class="space"></div>
- ${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
+ ${btn('steamPanel', 'steam', db?.steam?.id ? 'Steam' : '绑定 Steam', 'Steam 账号与同步', 'steamNav' + (db?.steam?.id ? ' connected' : ''))}${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
  <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', '退出')}`
 }
 function logo() {
@@ -167,8 +253,8 @@ let positions = [0, 0, 0, 0],
   launchTimer
 const recent = () =>
   all()
-    .filter((g) => g.last || g.running)
-    .sort((a, b) => Number(!!b.running) - Number(!!a.running) || b.last - a.last)
+    .filter((g) => !cloudOnly(g) && (lastTime(g) || g.running))
+    .sort((a, b) => Number(!!b.running) - Number(!!a.running) || lastTime(b) - lastTime(a))
     .slice(0, 5)
 const backdrop = (g) =>
   g.banner
@@ -203,7 +289,7 @@ function resume() {
   const g = gs[recentIndex]
   return `<div class="resume">
  ${g.running ? btn('details', 'pad', '正在游玩', '', 'primary', g.id) : btn('launch', 'play', '继续游玩', '启动 ' + g.name, 'primary', g.id)}
- <button class="last" data-do="details" data-val="${g.id}" title="${esc(g.name)} · 查看详情">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? '运行中 · ' + dur(g.seconds) : '上次启动 · ' + relative(g.last)}</small></span></button>
+ <button class="last" data-do="details" data-val="${g.id}" title="${esc(g.name)} · 查看详情">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? '运行中 · ' + dur(g.seconds) : '上次启动 · ' + relative(lastTime(g))}</small></span></button>
  ${gs.length > 1 ? btn('cycle', 'down', '', '切换最近游戏', 'cycle') : ''}</div>`
 }
 function hero() {
@@ -240,7 +326,12 @@ function matches(g, term) {
 function games() {
   const gs = all().filter(
     (g) =>
-      padMode || ((!filter || g.favorite) && (!platform || g.platform === platform) && matches(g, query)),
+      padMode ||
+      ((!steamMode ||
+        (steamMode === 'synced' ? g.in_library : steamMode === 'installed' ? !cloudOnly(g) : cloudOnly(g))) &&
+        (!filter || g.favorite) &&
+        (!platform || g.platform === platform) &&
+        matches(g, query)),
   )
   return gs.sort(
     (a, b) =>
@@ -248,8 +339,8 @@ function games() {
       (sort === 1
         ? a.name.localeCompare(b.name, 'zh-CN')
         : sort === 2
-          ? b.seconds - a.seconds
-          : b.last - a.last),
+          ? playTime(b) - playTime(a)
+          : lastTime(b) - lastTime(a)),
   )
 }
 function art(g) {
@@ -259,9 +350,9 @@ function card(g, i) {
   return `<article class="card ${g.running ? 'active' : ''}" data-id="${g.id}" data-idx="${i}" tabindex="0" aria-label="${esc(g.name)}">
  <div class="poster">${art(g)}
  ${btn('favorite', 'star', '', g.favorite ? '取消收藏' : '加入收藏', g.favorite ? 'fav yes' : 'fav', g.id)}
- ${g.running ? btn('details', 'pad', '运行中', '', 'quick', g.id) : btn('launch', 'play', launchId === g.id ? '启动中…' : '启动游戏', '', 'quick', g.id)}</div>
+ ${g.running ? btn('details', 'pad', '运行中', '', 'quick', g.id) : launchAction(g, 'quick')}</div>
  <div class="caption"><strong title="${esc(g.name)}">${esc(g.name)}</strong>
- <small title="${esc(g.last ? '上次启动 ' + date(g.last) : '尚未启动')}">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 14)}${esc(g.platform)}<i></i><span>${g.running ? '运行中 · ' + dur(g.seconds) : sort === 2 ? dur(g.seconds) : relative(g.last)}</span></small></div>
+ <small title="${esc(lastTime(g) ? '上次启动 ' + date(lastTime(g)) : '尚未启动')}">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 14)}${esc(g.platform)}<i></i><span>${g.running ? '运行中 · ' + dur(g.seconds) : g.steam_minutes != null ? (cloudOnly(g) ? '未安装 · ' : '') + (g.steam_minutes / 60).toFixed(1) + ' h' : cloudOnly(g) ? '未安装' : sort === 2 ? dur(g.seconds) : relative(lastTime(g))}</span></small></div>
  ${btn('more', 'more', '', '更多操作', 'more', g.id)}</article>`
 }
 function empty(k, title, hint, button = '') {
@@ -273,13 +364,13 @@ function grid() {
     list.map(card).join('') ||
     empty(
       'lib',
-      query || platform ? '未找到匹配的游戏' : filter ? '还没有收藏' : '添加第一款游戏',
+      query || platform || steamMode ? '未找到匹配的游戏' : filter ? '还没有收藏' : '添加第一款游戏',
       query || platform
         ? '试试其他名称或平台'
         : filter
           ? '点击封面右上角的星标即可收藏'
           : '打开时自动扫描，也可以手动选择游戏程序。',
-      query || filter || platform
+      query || filter || platform || steamMode
         ? btn('resetFilter', 'lib', '查看全部游戏')
         : btn('add', 'plus', '添加游戏', '', 'primary'),
     )
@@ -296,7 +387,7 @@ function library() {
  <div class="seg">${btn('filter', '', '全部', '', !filter ? 'on' : '', 0)}${btn('filter', 'star', '收藏', '', filter ? 'on' : '', 1)}</div>
  <div class="space"></div>
  <div class="search">${ico('search', 17)}<input id="query" value="${esc(query)}" placeholder="搜索游戏" aria-label="搜索游戏" maxlength="90"><kbd id="queryHint">Ctrl F</kbd><button id="queryClear" data-do="clearSearch" aria-label="清除搜索">${ico('close', 15)}</button></div>
- ${btn('filters', 'sort', platform || ['最近启动', '名称排序', '游玩时长'][sort], '排序与平台筛选', platform ? 'tool filters lit' : 'tool filters')}
+ ${btn('filters', 'sort', { synced: '已同步', installed: '已安装', cloud: '未安装' }[steamMode] || platform || ['最近启动', '名称排序', '游玩时长'][sort], '排序与平台筛选', platform || steamMode ? 'tool filters lit' : 'tool filters')}
  ${btn('layout', layout ? 'grid' : 'list', '', layout ? '网格视图' : '列表视图', 'tool')}
  <div class="divider"></div>${btn('scan', 'scan', '扫描', '重新扫描游戏', 'tool scan')}${btn('add', 'plus', '添加游戏', '', 'primary')}
  </div><div id="grid" class="${layout ? 'rows' : ''}"></div></section>`
@@ -336,14 +427,29 @@ function popup(markup, anchor, x, y) {
 function options(anchor) {
   const platforms = ['', ...new Set(all().map((g) => g.platform))]
   popup(
-    `<small>排序方式</small>${['最近启动', '名称排序', '游玩时长'].map((s, i) => btn('sortBy', sort === i ? 'check' : '', s, '', sort === i ? 'lit' : '', i)).join('')}<hr><small>游戏平台</small>${platforms.map((p) => btn('platform', platform === p ? 'check' : '', p || '全部平台', '', platform === p ? 'lit' : '', p)).join('')}`,
+    `${
+      db.steam.id
+        ? '<small>显示范围</small>' +
+          [
+            ['', '全部游戏'],
+            ['synced', 'Steam 已同步'],
+            ['installed', '已安装'],
+            ['cloud', '未安装'],
+          ]
+            .map(([v, t]) =>
+              btn('steamMode', v === steamMode ? 'check' : '', t, '', v === steamMode ? 'lit' : '', v),
+            )
+            .join('') +
+          '<hr>'
+        : ''
+    }<small>排序方式</small>${['最近启动', '名称排序', '游玩时长'].map((s, i) => btn('sortBy', sort === i ? 'check' : '', s, '', sort === i ? 'lit' : '', i)).join('')}<hr><small>游戏平台</small>${platforms.map((p) => btn('platform', platform === p ? 'check' : '', p || '全部平台', '', platform === p ? 'lit' : '', p)).join('')}`,
     anchor,
   )
 }
 function cardMenu(id, anchor, x, y) {
   const g = game(id)
   popup(
-    `<small>${esc(g.name)}</small>${g.running ? '' : btn('launch', 'play', '启动游戏', '', 'lit', id)}${btn('favorite', 'star', g.favorite ? '取消收藏' : '加入收藏', '', g.favorite ? 'yes' : '', id)}<hr>${btn('saves', 'save', '管理存档', '', '', id)}${btn('shots', 'photos', '查看截图', '', '', id)}${btn('open', 'folder', '打开游戏目录', '', '', id)}${btn('edit', 'gear', '启动设置', '', '', id)}`,
+    `<small>${esc(g.name)}</small>${g.running ? '' : launchAction(g, 'lit')}${btn('favorite', 'star', g.favorite ? '取消收藏' : '加入收藏', '', g.favorite ? 'yes' : '', id)}<hr>${btn('saves', 'save', '管理存档', '', '', id)}${btn('shots', 'photos', '查看截图', '', '', id)}${cloudOnly(g) ? '' : btn('open', 'folder', '打开游戏目录', '', '', id)}${btn('edit', 'gear', '启动设置', '', '', id)}`,
     anchor,
     x,
     y,
@@ -452,10 +558,11 @@ function workspace() {
     ? btn('backup', 'save', '立即备份', '', 'primary')
     : btn('refresh', 'scan', '刷新截图', '', 'primary')
   let content = `<div class="managerHead" style="--picture:url(${backdrop(g)})"><div class="kicker"><i></i>${esc(g.platform.toUpperCase())}</div><h2>${esc(g.name)}</h2>
- <div class="actions">${dir ? action + change : change}${btn('details', 'right', '游戏详情', '', '', g.id)}</div></div>`
+ <div class="actions">${dir ? action + change : change}${save && dir ? btn('findSaves', 'scan', '自动查找') : ''}${btn('details', 'right', '游戏详情', '', '', g.id)}</div></div>`
   if (dir)
     content += `<div class="subbar path">${ico('folder', 18)}<code title="${esc(dir)}">${esc(dir)}</code><div class="space"></div>${save && g.backups.length ? btn('backupFolder', 'folder', '打开备份位置') : !save ? btn('albumFolder', 'folder', '打开目录') : ''}</div>`
   if (save) {
+    content += '<section id="suggestions" ' + (dir ? 'hidden' : '') + '></section>'
     content += g.backups.length
       ? `<h4>备份历史 · ${g.backups.length}</h4>` +
         g.backups
@@ -464,13 +571,15 @@ function workspace() {
               `<div class="line"><b>${b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><span>${date(b.stamp / 1000)}</span><code title="${esc(b.source)}">${b.size > 1048576 ? (b.size / 1048576).toFixed(2) + ' MB' : Math.ceil(b.size / 1024) + ' KB'}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`,
           )
           .join('')
-      : empty(
-          'save',
-          dir ? '尚无备份' : '选择存档所在的文件夹',
-          dir
-            ? '退出游戏后，点击上方的「立即备份」。'
-            : '每次备份都会创建独立副本，恢复前也会自动备份当前存档。',
-        )
+      : !dir
+        ? ''
+        : empty(
+            'save',
+            dir ? '尚无备份' : '选择存档所在的文件夹',
+            dir
+              ? '退出游戏后，点击上方的「立即备份」。'
+              : '每次备份都会创建独立副本，恢复前也会自动备份当前存档。',
+          )
   } else {
     content += g.shots.length
       ? `<h4>全部截图 · ${g.shots.length}</h4><div class="photos">${g.shots.map((p, i) => `<button data-do="photo" data-val="${i}" title="${esc(p)}"><img loading="lazy" src="/shot/${g.id}/${i}?v=${revision}" alt="${esc(p.split(/[\\/]/).pop())}"><span>${esc(p.split(/[\\/]/).pop())}</span></button>`).join('')}</div>`
@@ -481,6 +590,7 @@ function workspace() {
         )
   }
   $('#workspace').innerHTML = content
+  if (save && !dir) lookup()
 }
 function dialog(title, body, cls = '') {
   if (layer.hidden) detailOrigin = document.activeElement
@@ -516,10 +626,11 @@ function details(id) {
  ${!tab && count > 1 ? `<div class="switcher">${btn('step', 'left', '', '上一款 · ←', '', -1)}${btn('step', 'right', '', '下一款 · →', '', 1)}</div>` : ''}
  <div class="gameHeading"><div class="kicker"><i></i>${esc(g.platform.toUpperCase())}</div><h3>${esc(g.name)}</h3></div></div>
  <div class="detail"><div class="actions">
- ${g.running ? '<b class="lit">● 游戏运行中</b>' : btn('launch', 'play', launchId === id ? '启动中…' : '启动游戏', '', 'primary', id)}
+ ${g.running ? '<b class="lit">● 游戏运行中</b>' : launchAction(g, 'primary')}
  ${btn('favorite', 'star', g.favorite ? '已收藏' : '收藏', '', g.favorite ? 'yes' : '', id)}
- <div class="space"></div>${btn('edit', 'gear', '启动设置')}${btn('open', 'folder', '', '打开游戏目录')}</div>
- <div class="miniStats"><div><small>上次启动</small><strong>${date(g.last)}</strong></div><div><small>累计游玩</small><strong id="detailTime">${db.track || g.seconds ? dur(g.seconds) : '计时未开启'}</strong></div><div><small>计时进程</small><strong>${esc(g.running || g.watch.split(/[\\/]/).pop() || '自动匹配')}</strong></div></div>
+ <div class="space"></div>${btn('edit', 'gear', '启动设置')}${cloudOnly(g) ? '' : btn('open', 'folder', '', '打开游戏目录')}</div>
+ ${g.in_library ? '<div class="steamClock">Steam 累计游玩　<b>' + (g.steam_minutes == null ? '不可见' : dur(g.steam_minutes * 60)) + '</b>　·　' + (cloudOnly(g) ? '尚未安装' : '已安装') + '</div>' : ''}
+ <div class="miniStats"><div><small>上次启动</small><strong>${date(lastTime(g))}</strong></div><div><small>本地计时</small><strong id="detailTime">${db.track || g.seconds ? dur(g.seconds) : '计时未开启'}</strong></div><div><small>计时进程</small><strong>${esc(g.running || g.watch.split(/[\\/]/).pop() || '自动匹配')}</strong></div></div>
  <div class="links">${[
    ['saves', 'save', '存档管理', g.backups.length + ' 个备份'],
    ['shots', 'photos', '回忆相册', g.shots.length + ' 张截图'],
@@ -575,7 +686,7 @@ function settings() {
   const hidden = db.games.filter((g) => g.hidden)
   dialog(
     '设置',
-    `<div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
+    `<div class="subbar"><b>Steam 游戏库</b><div class="space"></div>${btn('steamPanel', 'steam', db.steam.id ? '管理绑定' : '绑定 Steam')}</div><div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
  <p>开启后仅在 GameVault 运行期间比对本机进程路径，记录匹配的游戏进程名、开始时间和时长，可随时关闭和清空。</p>
  <div class="subbar"><b>随行助手</b><div class="space"></div><kbd>${window.hotkeyFailed ? '快捷键被占用' : 'Ctrl + Shift + G'}</kbd></div>
  <div class="subbar"><b>全屏手柄模式</b><div class="space"></div><kbd>F11</kbd></div>
@@ -583,7 +694,7 @@ function settings() {
  <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
  <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
  ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.2.0　 PREVIEW</div>`,
+ <div class="version">GAMEVAULT　/　0.3.0　 PREVIEW</div>`,
   )
 }
 function confirmAction(what, val) {
@@ -683,7 +794,9 @@ function focusGame() {
   const g = games()[focusIndex],
     els = $$('#slider button')
   if (g) $('.console').style.setProperty('--console-art', 'url(' + backdrop(g) + ')')
-  $('#current').textContent = g ? (g.favorite ? '★  ' : '') + g.name : '暂无游戏'
+  $('#current').textContent = g
+    ? (cloudOnly(g) ? '未安装 · ' : '') + (g.favorite ? '★  ' : '') + g.name
+    : '暂无游戏'
   els.forEach((b, i) => b.classList.toggle('selected', i === focusIndex))
   els[focusIndex]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
 }
@@ -715,11 +828,24 @@ window.pad = (b) => {
 }
 let oldStructure = ''
 window.update = (state, failed) => {
+  const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
   db = state
+  if (!mini && steamChanged) {
+    nav()
+    if (!db.steam.id) steamMode = ''
+  }
+  if (!mini && !startupSync) {
+    startupSync = true
+    if (db.steam.id)
+      setTimeout(() => {
+        if (db.steam.id && !steamTask) syncSteam('sync', '', true)
+      }, 1200)
+  }
   window.hotkeyFailed = failed
   document.documentElement.style.setProperty('--accent', db.accent)
   const structure = JSON.stringify([
     db.track,
+    db.steam,
     db.sessions.length,
     db.motion,
     db.scene,
@@ -735,6 +861,10 @@ window.update = (state, failed) => {
       g.custom,
       g.cover,
       g.banner,
+      g.in_library,
+      g.dir,
+      g.steam_minutes,
+      g.steam_last,
       g.save,
       g.album,
       g.shots.length,
@@ -786,16 +916,83 @@ window.update = (state, failed) => {
         last.querySelector('small').textContent = '运行中 · ' + dur(game(last.dataset.val).seconds)
     }
   }
+  if (modal === 'details' && !game(selected)) {
+    hide()
+    return
+  }
   if (modal === 'details') {
     if (changed) details(selected)
     else if (game(selected)?.running) $('#detailTime').textContent = dur(game(selected).seconds)
   }
   if (modal === 'settings' && changed) settings()
+  if (modal === 'steam' && steamChanged && steamTask === '') steamPanel()
 }
 let refreshAfter = ''
 function act(action, val, anchor) {
   const data = { id: val || selected }
   switch (action) {
+    case 'steamPanel':
+      steamError = ''
+      steamPanel()
+      break
+    case 'bindClient':
+      syncSteam('client')
+      break
+    case 'bindBrowser':
+      syncSteam('browser')
+      break
+    case 'steamSync':
+      syncSteam('sync')
+      break
+    case 'keySync': {
+      const key = $('#steamKey').value.trim()
+      if (!/^[0-9a-f]{32}$/i.test(key)) return toast('请输入 32 位 Web API Key')
+      syncSteam('key', key)
+      break
+    }
+    case 'openSteam':
+    case 'steamKeyPage':
+    case 'cancelSteam':
+      send(action)
+      break
+    case 'showSteam':
+      platform = ''
+      query = ''
+      filter = 0
+      steamMode = 'synced'
+      go(0)
+      break
+    case 'unlink':
+      modal = 'confirm'
+      dialog(
+        '解除 Steam 绑定',
+        `<p>移除账号、已保存的密钥和同步时长。仅来自 Steam 的未安装游戏会从列表隐藏。本地游玩记录、存档和备份不受影响。</p><div class="actions"><div class="space"></div>${btn('steamPanel', '', '取消')}${btn('unlinkSteam', '', '解除绑定', '', 'danger')}</div>`,
+      )
+      break
+    case 'unlinkSteam':
+      job('unlinkSteam')
+      break
+    case 'steamMode':
+      steamMode = val
+      library()
+      findTop()
+      break
+    case 'install':
+      job('steamInstall', data)
+      break
+    case 'findSaves':
+      $('#suggestions').hidden = false
+      lookup()
+      break
+    case 'adoptSave':
+      adopt(val)
+      break
+    case 'applySave':
+      job('adoptSave', { id: selected, token: val })
+      break
+    case 'showSave':
+      job('showSave', { id: selected, token: val })
+      break
     case 'details':
       if (game(data.id)) details(data.id)
       break
@@ -865,6 +1062,7 @@ function act(action, val, anchor) {
       findTop()
       break
     case 'resetFilter':
+      steamMode = ''
       platform = ''
       query = ''
       filter = 0
@@ -889,6 +1087,7 @@ function act(action, val, anchor) {
     case 'filter':
       filter = Number(val)
       if (anchor?.closest('.hero')) {
+        steamMode = ''
         platform = ''
         query = ''
       }

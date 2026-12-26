@@ -49,7 +49,7 @@ fn files(p: &Path) -> impl Iterator<Item = PathBuf> {
         .flatten()
         .map(|e| e.path())
 }
-fn artwork(root: &Path, id: &str) -> (PathBuf, PathBuf) {
+pub fn artwork(root: &Path, id: &str) -> (PathBuf, PathBuf) {
     let cache = root.join("appcache/librarycache");
     let mut banners = vec![];
     let mut choices: Vec<_> = WalkDir::new(cache.join(id))

@@ -1951,6 +1951,115 @@ h4 {
   }
 }
 
+.steamNav {
+  width: auto;
+  padding: 0 13px;
+  margin-right: 6px;
+  color: #bfe2ff;
+  background: #243446;
+  border: 1px solid #39516a;
+  font-size: 13px;
+}
+.steamNav.connected:after {
+  content: '';
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: #69e4bc;
+}
+.steamPanel {
+  width: 535px;
+}
+.steamHead,
+.candidate {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+}
+.steamHead {
+  background: linear-gradient(120deg, #203e5d, #1c2a3b);
+  border: 1px solid #456683;
+  padding: 18px;
+  color: #d3eaff;
+  border-radius: 5px;
+}
+.steamHead small {
+  color: #b4cde0;
+}
+.steamPanel p {
+  margin-top: 12px;
+}
+.steamPanel details {
+  margin-top: 18px;
+  border-top: 1px solid #ffffff1a;
+  padding-top: 16px;
+}
+.steamPanel summary {
+  cursor: pointer;
+}
+.steamPanel input {
+  width: 100%;
+  margin-top: 12px;
+}
+.steamPanel .syncError {
+  color: #ffa786;
+}
+.steamClock {
+  margin-top: 16px;
+  font-size: 13px;
+  color: #afd8fa;
+}
+.managerHead .actions {
+  flex-wrap: wrap;
+}
+#suggestions {
+  margin-top: 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  border-radius: 6px;
+}
+#suggestions .subbar {
+  margin: 0 0 10px;
+}
+#suggestions p {
+  font-size: 13px;
+}
+.candidate {
+  padding: 16px 0;
+  border-top: 1px solid #ffffff12;
+}
+.candidate > div {
+  flex: 1;
+  min-width: 0;
+}
+.candidate code {
+  color: #ced5df;
+  display: block;
+  user-select: text;
+  overflow-wrap: anywhere;
+  margin-top: 7px;
+}
+.candidate > span {
+  white-space: nowrap;
+}
+.candidate button {
+  font-size: 13px;
+  padding: 0 12px;
+}
+.candidate b {
+  margin-right: 10px;
+}
+@media (max-width: 1120px) {
+  header .steamNav {
+    font-size: 0;
+    padding: 0 9px;
+    gap: 0;
+  }
+  header .steamNav.connected:after {
+    margin-left: 5px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

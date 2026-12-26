@@ -201,6 +201,9 @@ pub fn run() -> Result<()> {
     let mut started = false;
     let mut busy = 0usize;
     let mut quitting = false;
+    let mut steam_serial = 0u64;
+    let mut steam_cancel: Option<Arc<AtomicBool>> = None;
+    let proxy = event_loop.create_proxy();
     let mut main_ready = false;
     let mut mini_ready = false;
     event_loop.run(move |event, _, control| {
@@ -241,6 +244,66 @@ pub fn run() -> Result<()> {
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
+                        "findSaves" if !small => {
+                            let id = v["id"].as_str().unwrap_or("").to_owned();
+                            let (g, uid) = {
+                                let db = shared.lock().unwrap();
+                                (
+                                    db.games.iter().find(|g| g.id == id).cloned(),
+                                    db.steam.uid(),
+                                )
+                            };
+                            let p = proxy.clone();
+                            thread::spawn(move || {
+                                let items = g.map(|g| saves::discover(&g, uid)).unwrap_or_default();
+                                let _ = p.send_event(EventMsg::Candidates(
+                                    id,
+                                    serde_json::to_string(&items).unwrap(),
+                                ));
+                            });
+                        }
+                        "openSteam" => {
+                            if steam_net::open("steam://open/main").is_err() {
+                                fire(false, "window.toast('未能打开 Steam 客户端')")
+                            }
+                        }
+                        "steamKeyPage" => {
+                            let _ = steam_net::open("https://steamcommunity.com/dev/apikey");
+                        }
+                        "cancelSteam" => {
+                            if let Some(flag) = steam_cancel.take() {
+                                flag.store(true, Ordering::Relaxed)
+                            }
+                            steam_serial += 1;
+                            fire(false, "window.steamDone('已取消同步')")
+                        }
+                        "bindSteam" if !small => {
+                            if steam_cancel.is_some() {
+                                return;
+                            }
+                            let old = shared.lock().unwrap().steam.clone();
+                            let flag = Arc::new(AtomicBool::new(false));
+                            steam_cancel = Some(flag.clone());
+                            steam_serial += 1;
+                            let serial = steam_serial;
+                            let p = proxy.clone();
+                            thread::spawn(move || {
+                                let result = data_dir().and_then(|root| {
+                                    steam::fetch(
+                                        &root,
+                                        old,
+                                        v["method"].as_str().unwrap_or(""),
+                                        v["token"].as_str().unwrap_or(""),
+                                        &flag,
+                                    )
+                                });
+                                let _ = p.send_event(EventMsg::Steam(
+                                    serial,
+                                    result.map_err(|e| e.to_string()),
+                                ));
+                            });
+                        }
+                        s if s.starts_with('#') => {}
                         "ready" => {
                             if small {
                                 mini_ready = true
@@ -308,6 +371,28 @@ pub fn run() -> Result<()> {
                             busy += 1;
                             let _ = sender.as_ref().unwrap().send((small, v, chosen));
                         }
+                    }
+                }
+                EventMsg::Candidates(id, list) => fire(
+                    false,
+                    &format!("window.candidates({},{});", json!(id), list),
+                ),
+                EventMsg::Steam(serial, result) => {
+                    if serial != steam_serial {
+                        return;
+                    }
+                    steam_cancel = None;
+                    match result {
+                        Ok(snapshot) => {
+                            busy += 1;
+                            let _ = sender.as_ref().unwrap().send((
+                                false,
+                                json!({"action":"#snapshot","snapshot":snapshot}),
+                                None,
+                            ));
+                            fire(false, "window.steamDone('')")
+                        }
+                        Err(msg) => fire(false, &format!("window.steamDone({})", json!(msg))),
                     }
                 }
                 EventMsg::State(data) => broadcast(&data),

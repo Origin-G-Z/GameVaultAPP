@@ -1,6 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod desktop;
+mod saves;
 mod scan;
+mod steam;
+mod steam_cache;
+mod steam_net;
 mod system;
 mod vault;
 use anyhow::{Context, Result, bail, ensure};
@@ -75,6 +79,9 @@ struct Game {
     args: String,
     last: u64,
     seconds: u64,
+    in_library: bool,
+    steam_minutes: Option<u64>,
+    steam_last: u64,
     note: String,
     save: PathBuf,
     backups: Vec<vault::Backup>,
@@ -148,6 +155,7 @@ struct Session {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Library {
+    steam: steam::Account,
     player: String,
     track: bool,
     games: Vec<Game>,
@@ -163,6 +171,7 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             player: "玩家".into(),
+            steam: steam::Account::default(),
             track: false,
             games: vec![],
             sessions: vec![],
@@ -228,8 +237,49 @@ impl Library {
         let action = get("action");
         let path = || chosen.clone().context("请选择文件");
         match action {
+            "#snapshot" => {
+                let snapshot: steam::Snapshot = serde_json::from_value(v["snapshot"].clone())?;
+                return Ok(steam::merge(self, snapshot));
+            }
+            "unlinkSteam" => {
+                steam::unlink(self, root)?;
+                return Ok("已解除绑定，本机安装和游玩记录已保留".into());
+            }
+            "steamInstall" => {
+                let g = self.game(id)?;
+                ensure!(
+                    g.in_library && g.dir.as_os_str().is_empty(),
+                    "请选择尚未安装的 Steam 游戏"
+                );
+                let app =
+                    g.id.strip_prefix("steam")
+                        .context("非 Steam 游戏")?
+                        .parse::<u32>()?;
+                steam_net::open(&format!("steam://install/{app}"))?;
+                return Ok("已转到 Steam，安装后请重新扫描".into());
+            }
+            "adoptSave" | "showSave" => {
+                let uid = self.steam.uid();
+                let g = self.game(id)?;
+                let c = saves::discover(g, uid)
+                    .into_iter()
+                    .find(|c| c.token == get("token"))
+                    .context("目录已变化，请重新查找")?;
+                vault::validate(root, &c.path)?;
+                if action == "showSave" {
+                    Command::new("explorer.exe").arg(c.path).spawn()?;
+                    return Ok(String::new());
+                }
+                g.save = c.path;
+                return Ok("已关联存档目录，可在退出游戏后备份".into());
+            }
             "scan" | "init" => {
                 let games = scan::discover();
+                for g in &mut self.games {
+                    if g.in_library && g.platform == "Steam" && !g.dir.is_dir() {
+                        g.dir.clear()
+                    }
+                }
                 let found = games.len();
                 let count = self.merge(games);
                 if action == "scan" {
@@ -242,7 +292,11 @@ impl Library {
                 ensure!(valid_exe(&p), "请选择 EXE 文件");
                 let key = id_for(&p);
                 if let Some(g) = self.games.iter_mut().find(|g| {
-                    g.exe == p || g.id == key || g.platform == "Steam" && p.starts_with(&g.dir)
+                    g.exe == p
+                        || g.id == key
+                        || (g.platform == "Steam"
+                            && !g.dir.as_os_str().is_empty()
+                            && p.starts_with(&g.dir))
                 }) {
                     if g.hidden {
                         g.hidden = false;
@@ -322,6 +376,10 @@ impl Library {
             }
             "launch" => {
                 let g = self.game(id)?;
+                ensure!(
+                    g.platform != "Steam" || g.dir.is_dir(),
+                    "尚未安装，请先在 Steam 安装"
+                );
                 g.launch()?;
                 g.last = now();
                 return Ok(format!("正在启动 {}", g.name));
@@ -397,7 +455,7 @@ impl Library {
         let paths = processes();
         let mut changed = false;
         for g in &mut self.games {
-            let p = if g.hidden {
+            let p = if g.hidden || (g.platform == "Steam" && g.dir.as_os_str().is_empty()) {
                 None
             } else {
                 paths.iter().find(|p| system::matches(g, p))
@@ -430,6 +488,8 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Steam(u64, Result<steam::Snapshot, String>),
+    Candidates(String, String),
     Command(bool, Value),
     State(String),
     Toast(bool, String),

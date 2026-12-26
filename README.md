@@ -1,8 +1,27 @@
-# GameVault 0.2.0 试用版
+# GameVault 0.3.0 试用版
 
 双击项目根目录的 `GameVault.exe` 即可启动。面向 Windows 10/11 x64，需要系统有 Microsoft Edge WebView2 Runtime 和 Visual C++ x64 运行库。本次只提供编译后的程序和源码，没有制作安装包。
 
-## 新版常用操作
+## Steam 绑定和同步
+
+点击顶部「绑定 Steam」或在设置中打开账号面板。每个 Windows 用户当前可绑定一个账号。绑定后会在下次打开 GameVault 时自动刷新，也可点击「立即同步」。
+
+- **绑定已登录的客户端**　先登录本机 Steam，再点击绑定。程序读取当前账号对应的客户端游戏缓存，不需要 API Key。缓存只反映本机可读取的记录，可能缺少从未玩过的游戏，也可能含曾玩过的共享游戏。Steam 退出游戏并刷新本地数据后，时长才会更新。
+- **Steam 网页登录**　程序会在默认浏览器打开 Steam 官方 OpenID 登录页面，用仅限本机的临时回调接收验证结果，并向 Steam 验证身份。三分钟内完成即可，亦可取消。Steam 的密码和验证码只在 Steam 官方页面输入。没有对应的本机缓存时，登录后可以配置完整库同步。
+- **完整库同步**　展开「同步完整游戏库」，填写自己的个人 Web API Key，点击「验证并同步」。该模式向 Steam 发送绑定的 SteamID 和密钥，读取接口允许查看的已拥有游戏以及时长，结果受账号隐私与接口覆盖范围影响。密钥验证通过后使用当前 Windows 用户的 DPAPI 加密存放于数据目录的 `steam.bin`，不写入游戏库 JSON。解除绑定会移除密钥和同步时长，保留本地记录、用户设置和备份。
+- **查看游戏**　通过排序菜单筛选 Steam 已同步、已安装或未安装。未安装游戏可调用 Steam 进行安装，安装后请重新扫描。详情页区分 Steam 累计时长与本地计时，首页统计和游玩记录只使用 GameVault 本地计时，避免重复。Steam 的同步不需要打开本地进程记录。
+
+可查阅 [Steam 登录与 Web API](https://steamcommunity.com/dev)、[GetOwnedGames](https://partner.steamgames.com/doc/webapi/IPlayerService#GetOwnedGames) 和 [Steam Web API 认证](https://partner.steamgames.com/doc/webapi_overview/auth)。
+
+## 自动寻找存档
+
+打开「存档管理」并选择游戏。没有关联目录时会自动查找，已经关联时可以点击「自动查找」。程序读取本机 Steam 云存档规则、当前或已绑定账号的同步记录与本机云文件，结合 Windows 已知目录、安装目录及游戏名称匹配。仅检查本地已有的文件，不会从云端下载或向云端上传数据。
+
+候选卡片显示来源、目录、文件数量和修改时间。先用文件夹图标检查内容，确认后点击「使用此目录」。更换已有目录时需要再次确认。部分云同步目录只有设置或截图，服务端存档也可能没有本地文件。未命中时可手动指定。每款游戏目前关联一个目录，关联本身不会执行备份或恢复。
+
+参考 [Steam Auto-Cloud 的根目录规则](https://partner.steamgames.com/doc/features/cloud) 和 [《戴森球计划》开发者 FAQ](https://steamcommunity.com/app/1366540/discussions/0/599660572366188562/)。客户端缓存格式可能随 Steam 更新变化。
+
+## 游戏库常用操作
 
 - 首页的「继续游玩」可直接启动旁边显示的游戏。点下拉箭头可从最近启动的五款游戏中切换。点击右下角箭头可以收起横幅，展开按钮在「我的游戏」左侧。
 - 搜索支持多个关键词、平台和 Steam 应用 ID。滚动时工具栏固定在顶部。通过「最近启动」菜单筛选平台和排序，视图、排序和横幅状态会在本机保留。
@@ -35,7 +54,7 @@
 
 ## 本地数据与开发
 
-在设置中打开数据目录，默认位于 `%LOCALAPPDATA%\GameVault`。游戏库、授权状态、偏好、游玩记录和笔记存入 `library.json`，备份位于 `backups`，WebView2 使用 `WebView`。程序没有配置云端服务或账号。
+在设置中打开数据目录，默认位于 `%LOCALAPPDATA%\GameVault`。游戏库、Steam 绑定信息、授权状态、偏好、游玩记录和笔记存入 `library.json`，备份位于 `backups`，WebView2 使用 `WebView`。程序不内置共享密钥。
 
 Rust 负责发现、启动、计时、备份、相册索引、手柄输入和窗口管理。界面使用 Wry 和系统 WebView2，HTML、CSS、JavaScript 和内置背景在编译时嵌入程序。内置场景由 image_gen 生成，见 [素材](assets/ridge.png) 和 [生成提示词](assets/prompt.txt)。
 
