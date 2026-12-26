@@ -1,0 +1,625 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod desktop;
+mod scan;
+mod system;
+mod vault;
+use anyhow::{Context, Result, bail, ensure};
+use rfd::FileDialog;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs,
+    os::windows::{ffi::OsStrExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tao::event_loop::EventLoopProxy;
+use walkdir::WalkDir;
+
+fn millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn now() -> u64 {
+    millis() / 1000
+}
+fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain(Some(0)).collect()
+}
+fn id_for(p: &Path) -> String {
+    let mut h = 14695981039346656037u64;
+    for b in p.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ b as u64).wrapping_mul(1099511628211);
+    }
+    format!("local{h:x}")
+}
+fn valid_exe(p: &Path) -> bool {
+    p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+}
+fn picture(p: &Path) -> bool {
+    matches!(
+        p.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .as_str(),
+        "png" | "jpeg" | "jpg" | "webp" | "bmp" | "gif" | "avif"
+    )
+}
+fn data_dir() -> Result<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("未找到用户数据目录")?)
+        .join("GameVault");
+    fs::create_dir_all(&root)?;
+    Ok(root)
+}
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Game {
+    id: String,
+    name: String,
+    platform: String,
+    dir: PathBuf,
+    exe: PathBuf,
+    watch: PathBuf,
+    cover: PathBuf,
+    custom: PathBuf,
+    favorite: bool,
+    hidden: bool,
+    args: String,
+    last: u64,
+    seconds: u64,
+    note: String,
+    save: PathBuf,
+    backups: Vec<vault::Backup>,
+    album: PathBuf,
+    shots: Vec<PathBuf>,
+    #[serde(skip_deserializing)]
+    running: String,
+}
+impl Game {
+    fn new(id: String, name: &str, platform: &str, dir: PathBuf) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            platform: platform.into(),
+            dir,
+            ..Self::default()
+        }
+    }
+    fn launch_command(&self) -> Result<Command> {
+        ensure!(self.running.is_empty(), "游戏正在运行");
+        let mut cmd = if let Some(id) = self.id.strip_prefix("steam") {
+            let mut c = Command::new(
+                scan::steam_dir()
+                    .context("未找到 Steam 客户端")?
+                    .join("steam.exe"),
+            );
+            c.arg("-applaunch").arg(id.parse::<u32>()?.to_string());
+            c
+        } else {
+            ensure!(valid_exe(&self.exe), "启动文件已移动或不存在");
+            let mut c = Command::new(&self.exe);
+            c.current_dir(self.exe.parent().unwrap());
+            c
+        };
+        if !self.args.trim().is_empty() {
+            cmd.raw_arg(&self.args);
+        }
+        Ok(cmd)
+    }
+    fn launch(&self) -> Result<()> {
+        self.launch_command()?.spawn().context("启动失败")?;
+        Ok(())
+    }
+    fn art(&self) -> &Path {
+        if self.custom.as_os_str().is_empty() {
+            &self.cover
+        } else {
+            &self.custom
+        }
+    }
+    fn refresh_album(&mut self) -> Result<()> {
+        ensure!(self.album.is_dir(), "截图目录不存在");
+        let mut shots = vec![];
+        for e in WalkDir::new(&self.album).max_depth(6).into_iter().flatten() {
+            if e.file_type().is_file() && picture(e.path()) {
+                shots.push((e.metadata()?.modified()?, e.into_path()))
+            }
+        }
+        shots.sort_by_key(|p| std::cmp::Reverse(p.0));
+        self.shots = shots.into_iter().map(|p| p.1).collect();
+        Ok(())
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Session {
+    id: String,
+    process: String,
+    start: u64,
+    seconds: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Library {
+    player: String,
+    track: bool,
+    games: Vec<Game>,
+    sessions: Vec<Session>,
+    wall: PathBuf,
+    accent: String,
+    motion: bool,
+    scene: String,
+    alarm: u64,
+    global_note: String,
+}
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            player: "玩家".into(),
+            track: false,
+            games: vec![],
+            sessions: vec![],
+            wall: PathBuf::new(),
+            accent: "#ffe52b".into(),
+            motion: true,
+            scene: "day".into(),
+            alarm: 0,
+            global_note: String::new(),
+        }
+    }
+}
+impl Library {
+    fn load(root: &Path) -> Result<Self> {
+        let p = root.join("library.json");
+        if !p.exists() {
+            return Ok(Self::default());
+        }
+        let db: Self =
+            serde_json::from_slice(&fs::read(p)?).context("游戏库数据损坏，已保留原文件")?;
+        ensure!(
+            db.games
+                .iter()
+                .all(|g| !g.id.is_empty() && g.id.bytes().all(|x| x.is_ascii_alphanumeric())),
+            "游戏标识异常"
+        );
+        Ok(db)
+    }
+    fn save(&self, root: &Path) -> Result<()> {
+        use std::io::Write;
+        let tmp = root.join("library.tmp");
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(tmp, root.join("library.json"))?;
+        Ok(())
+    }
+    fn merge(&mut self, games: Vec<Game>) -> usize {
+        let before = self.games.len();
+        for new in games {
+            if let Some(old) = self.games.iter_mut().find(|g| g.id == new.id) {
+                old.dir = new.dir;
+                old.exe = new.exe;
+                old.cover = new.cover;
+                old.last = old.last.max(new.last);
+            } else {
+                self.games.push(new)
+            }
+        }
+        self.games.len() - before
+    }
+    fn game(&mut self, id: &str) -> Result<&mut Game> {
+        self.games
+            .iter_mut()
+            .find(|g| g.id == id)
+            .context("请先选择游戏")
+    }
+    fn apply(&mut self, root: &Path, v: &Value, chosen: Option<PathBuf>) -> Result<String> {
+        let get = |k: &str| v[k].as_str().unwrap_or("");
+        let id = get("id");
+        let action = get("action");
+        let path = || chosen.clone().context("请选择文件");
+        match action {
+            "scan" | "init" => {
+                let games = scan::discover();
+                let found = games.len();
+                let count = self.merge(games);
+                if action == "scan" {
+                    return Ok(format!("识别到 {found} 项，新增 {count} 项"));
+                }
+                return Ok(String::new());
+            }
+            "add" => {
+                let p = path()?;
+                ensure!(valid_exe(&p), "请选择 EXE 文件");
+                let key = id_for(&p);
+                if let Some(g) = self.games.iter_mut().find(|g| {
+                    g.exe == p || g.id == key || g.platform == "Steam" && p.starts_with(&g.dir)
+                }) {
+                    if g.hidden {
+                        g.hidden = false;
+                        return Ok("已恢复到游戏库".into());
+                    }
+                    bail!("{} 已在库中", g.name)
+                }
+                let mut g = Game::new(
+                    key,
+                    &p.file_stem().unwrap().to_string_lossy(),
+                    "本地",
+                    p.parent().unwrap().into(),
+                );
+                g.exe = p;
+                self.games.insert(0, g);
+            }
+            "tracking" => {
+                self.track = v["on"] == true;
+                for g in &mut self.games {
+                    g.running.clear()
+                }
+                return Ok(if self.track {
+                    "已授权，仅在软件运行时记录"
+                } else {
+                    "已停止记录游戏进程"
+                }
+                .into());
+            }
+            "clearHistory" => {
+                self.sessions.clear();
+                for g in &mut self.games {
+                    g.seconds = 0;
+                    g.running.clear()
+                }
+            }
+            "profile" => {
+                self.player = get("player").trim().chars().take(15).collect();
+                if self.player.is_empty() {
+                    self.player = "玩家".into()
+                }
+                if ["#ffe52b", "#6affd5", "#ffa268", "#8fc6ff"].contains(&get("accent")) {
+                    self.accent = get("accent").into()
+                }
+                self.scene = get("scene").into();
+                self.motion = v["motion"] == true;
+            }
+            "wall" => self.wall = path()?,
+            "resetWall" => self.wall = PathBuf::new(),
+            "alarm" => self.alarm = v["end"].as_u64().unwrap_or_default(),
+            "favorite" => {
+                let g = self.game(id)?;
+                g.favorite = !g.favorite;
+                return Ok(String::new());
+            }
+            "hide" => {
+                let g = self.game(id)?;
+                g.hidden = !g.hidden;
+                g.running.clear()
+            }
+            "note" => {
+                if id.is_empty() {
+                    self.global_note = get("text").into()
+                } else {
+                    self.game(id)?.note = get("text").into()
+                }
+            }
+            "launch" => {
+                let g = self.game(id)?;
+                g.launch()?;
+                g.last = now();
+                return Ok(format!("正在启动 {}", g.name));
+            }
+            "edit" => {
+                let g = self.game(id)?;
+                ensure!(!get("name").trim().is_empty(), "请输入游戏名");
+                g.name = get("name").trim().into();
+                g.args = get("args").into()
+            }
+            "watch" => {
+                let p = path()?;
+                ensure!(valid_exe(&p), "无效进程文件");
+                self.game(id)?.watch = p
+            }
+            "resetWatch" => self.game(id)?.watch = PathBuf::new(),
+            "cover" => self.game(id)?.custom = path()?,
+            "resetCover" => self.game(id)?.custom = PathBuf::new(),
+            "saveDir" => {
+                let p = path()?;
+                vault::validate(root, &p)?;
+                self.game(id)?.save = p
+            }
+            "album" => {
+                let g = self.game(id)?;
+                g.album = path()?;
+                g.refresh_album()?
+            }
+            "refresh" => self.game(id)?.refresh_album()?,
+            "backup" | "restore" => {
+                let g = self.game(id)?;
+                ensure!(g.running.is_empty(), "请退出游戏再操作存档");
+                let restore = action == "restore";
+                let b = vault::backup(root, g, restore)?;
+                self.game(id)?.backups.insert(0, b);
+                self.save(root)?;
+                if restore {
+                    vault::restore(
+                        root,
+                        self.game(id)?,
+                        v["stamp"].as_u64().context("未选择备份")?,
+                    )?;
+                    return Ok("已恢复，操作前的存档已单独备份".into());
+                }
+                return Ok("备份完成".into());
+            }
+            "open" => {
+                let p = match get("kind") {
+                    "root" => root.to_owned(),
+                    "backup" => root.join("backups").join(&self.game(id)?.id),
+                    "album" => self.game(id)?.album.clone(),
+                    _ => self.game(id)?.dir.clone(),
+                };
+                ensure!(p.is_dir(), "目录不存在");
+                Command::new("explorer.exe").arg(p).spawn()?;
+                return Ok(String::new());
+            }
+            _ => bail!("未知操作"),
+        }
+        Ok("已保存".into())
+    }
+
+    fn tick(
+        &mut self,
+        elapsed: u64,
+        active: &mut HashMap<String, usize>,
+        processes: impl FnOnce() -> Vec<PathBuf>,
+    ) -> bool {
+        if !self.track {
+            active.clear();
+            return false;
+        }
+        let paths = processes();
+        let mut changed = false;
+        for g in &mut self.games {
+            let p = if g.hidden {
+                None
+            } else {
+                paths.iter().find(|p| system::matches(g, p))
+            };
+            if let Some(p) = p {
+                let proc = p.file_name().unwrap().to_string_lossy().into_owned();
+                if g.running != proc || !active.contains_key(&g.id) {
+                    g.last = now();
+                    g.running = proc.clone();
+                    active.insert(g.id.clone(), self.sessions.len());
+                    self.sessions.push(Session {
+                        id: g.id.clone(),
+                        start: g.last,
+                        seconds: 0,
+                        process: proc,
+                    });
+                } else if elapsed < 10 {
+                    self.sessions[active[&g.id]].seconds += elapsed;
+                    g.seconds += elapsed;
+                }
+                changed = true;
+            } else if !g.running.is_empty() || active.contains_key(&g.id) {
+                g.running.clear();
+                active.remove(&g.id);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+#[derive(Debug)]
+enum EventMsg {
+    Command(bool, Value),
+    State(String),
+    Toast(bool, String),
+    Toggle,
+    HotkeyFailed,
+    Alarm,
+    Pad(u16),
+}
+type Proxy = EventLoopProxy<EventMsg>;
+type Shared = Arc<Mutex<Library>>;
+type Job = (bool, Value, Option<PathBuf>);
+fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) {
+    let mut db = shared.lock().unwrap().clone();
+    let mut active = HashMap::new();
+    let mut last = Instant::now();
+    let mut flush = last;
+    loop {
+        let mut push = false;
+        match rx.recv_timeout(Duration::from_millis(350)) {
+            Ok((mini, v, path)) => {
+                let action = v["action"].as_str().unwrap_or("");
+                let mut next = db.clone();
+                match next.apply(&root, &v, path).and_then(|m| {
+                    next.save(&root)?;
+                    Ok(m)
+                }) {
+                    Ok(msg) => {
+                        if matches!(action, "tracking" | "clearHistory") {
+                            active.clear();
+                            last = Instant::now()
+                        }
+                        db = next;
+                        push = true;
+                        let _ = proxy.send_event(EventMsg::Toast(mini, msg));
+                    }
+                    Err(e) => {
+                        if action == "restore" {
+                            if let Ok(saved) = Library::load(&root) {
+                                db = saved;
+                                active.clear();
+                                push = true
+                            }
+                        }
+                        let _ =
+                            proxy.send_event(EventMsg::Toast(mini, format!("操作失败 · {e:#}")));
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            _ => {}
+        }
+        if last.elapsed() >= Duration::from_secs(2) {
+            let elapsed = last.elapsed().as_secs();
+            last += Duration::from_secs(elapsed);
+            let running = active.len();
+            if db.tick(elapsed, &mut active, system::processes) {
+                push = true;
+                if running != active.len() || flush.elapsed().as_secs() >= 20 {
+                    if let Err(e) = db.save(&root) {
+                        let _ = proxy.send_event(EventMsg::Toast(false, e.to_string()));
+                    }
+                    flush = Instant::now()
+                }
+            }
+        }
+        if db.alarm > 0 && now() >= db.alarm {
+            db.alarm = 0;
+            let _ = db.save(&root);
+            push = true;
+            let _ = proxy.send_event(EventMsg::Alarm);
+        }
+        if push {
+            *shared.lock().unwrap() = db.clone();
+            let _ = proxy.send_event(EventMsg::State(serde_json::to_string(&db).unwrap()));
+        }
+    }
+    let _ = db.save(&root);
+}
+fn pick(action: &str) -> Option<PathBuf> {
+    let dialog = FileDialog::new();
+    match action {
+        "add" | "watch" => dialog.add_filter("游戏程序", &["exe"]).pick_file(),
+        "cover" | "wall" => dialog
+            .add_filter(
+                "图片",
+                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"],
+            )
+            .pick_file(),
+        _ => dialog.pick_folder(),
+    }
+}
+fn main() {
+    if let Err(e) = desktop::run() {
+        rfd::MessageDialog::new()
+            .set_title("GameVault")
+            .set_description(format!("{e:#}"))
+            .show();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_launch_arguments() -> Result<()> {
+        let mut g = Game::new("localtest".into(), "fixture", "本地", PathBuf::new());
+        g.exe = std::env::current_exe()?;
+        g.args = r#"--list --exact "tests::local_launch_arguments""#.into();
+        let output = g.launch_command()?.output()?;
+        assert!(output.status.success());
+        let names = String::from_utf8(output.stdout)?;
+        assert!(names.contains("tests::local_launch_arguments"));
+        assert!(!names.contains("tests::discovery"));
+        Ok(())
+    }
+    #[test]
+    fn discovery() {
+        let items = scan::discover();
+        println!(
+            "Detected {} entries, {} covers",
+            items.len(),
+            items.iter().filter(|g| g.cover.is_file()).count()
+        );
+        for g in &items {
+            assert!(g.dir.is_dir())
+        }
+    }
+    #[test]
+    fn state() {
+        let mut db = Library::default();
+        assert!(!db.track);
+        let g = Game::new("a".into(), "test", "本地", ".".into());
+        assert_eq!(db.merge(vec![g.clone(), g]), 1);
+        db.games[0].running = "old".into();
+        let mut active = HashMap::new();
+        assert!(!db.tick(5, &mut active, || panic!("记录关闭时不应查看进程")));
+        let loaded: Library = serde_json::from_str(&serde_json::to_string(&db).unwrap()).unwrap();
+        assert!(loaded.games[0].running.is_empty());
+    }
+    #[test]
+    fn recording_is_opt_in() -> Result<()> {
+        let mut db = Library::default();
+        db.games
+            .push(Game::new("test".into(), "测试", "Steam", r"D:\game".into()));
+        let mut active = HashMap::new();
+        let root = Path::new(".");
+        let sample = || {
+            vec![
+                r"D:\game\launcher.exe".into(),
+                r"D:\game\bin\actual.exe".into(),
+                r"D:\unrelated.exe".into(),
+            ]
+        };
+        db.apply(root, &json!({"action":"tracking","on":true}), None)?;
+        assert!(db.tick(2, &mut active, sample));
+        assert!(db.tick(2, &mut active, sample));
+        db.tick(300, &mut active, sample);
+        db.tick(2, &mut active, Vec::new);
+        assert_eq!(db.sessions.len(), 1);
+        assert_eq!(db.sessions[0].process, "actual.exe");
+        assert_eq!(db.games[0].seconds, 2);
+        assert!(db.games[0].running.is_empty());
+        db.tick(2, &mut active, sample);
+        assert_eq!(db.sessions.len(), 2);
+        db.apply(root, &json!({"action":"tracking","on":false}), None)?;
+        assert!(!db.tick(2, &mut active, || panic!("revoked")));
+        assert!(db.games[0].running.is_empty());
+        db.apply(root, &json!({"action":"clearHistory"}), None)?;
+        assert!(db.sessions.is_empty());
+        assert_eq!(db.games[0].seconds, 0);
+        Ok(())
+    }
+    #[test]
+    fn album_and_preferences_persist() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("gv-album-{}", millis()));
+        let album = root.join("相册");
+        fs::create_dir_all(album.join("sub"))?;
+        fs::write(album.join("sub/image.PNG"), b"png")?;
+        fs::write(album.join("other.txt"), b"skip")?;
+        let mut db = Library::default();
+        db.games
+            .push(Game::new("test".into(), "测试", "本地", root.clone()));
+        db.apply(
+            &root,
+            &json!({"action":"album","id":"test"}),
+            Some(album.clone()),
+        )?;
+        db.apply(
+            &root,
+            &json!({"action":"edit","id":"test","name":"测试 2","args":"-windowed"}),
+            None,
+        )?;
+        db.save(&root)?;
+        let mut db = Library::load(&root)?;
+        assert_eq!(db.games[0].shots, vec![album.join("sub/image.PNG")]);
+        assert_eq!(db.games[0].args, "-windowed");
+        db.apply(
+            &root,
+            &json!({"action":"note","id":"test","text":"任务"}),
+            None,
+        )?;
+        db.save(&root)?;
+        assert_eq!(Library::load(&root)?.games[0].note, "任务");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

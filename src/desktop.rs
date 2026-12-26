@@ -1,0 +1,346 @@
+use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tao::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::{Fullscreen, Icon, Window, WindowBuilder},
+};
+use windows_sys::Win32::{Foundation::*, System::Threading::*};
+use wry::{WebContext, WebView, WebViewBuilder, http::Response};
+
+fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
+    let mut resp = Response::builder()
+        .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff");
+    let result = match url {
+        "/" | "/mini" => Some((
+            "text/html; charset=utf-8",
+            include_bytes!("../ui/index.html").to_vec(),
+        )),
+        "/app.css" => Some(("text/css", include_bytes!("../ui/app.css").to_vec())),
+        "/app.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/app.js").to_vec(),
+        )),
+        "/ridge" => Some(("image/png", include_bytes!("../assets/ridge.png").to_vec())),
+        _ => {
+            let mut parts = url.trim_start_matches('/').split('/');
+            let category = parts.next().unwrap_or("");
+            let id = parts.next().unwrap_or("");
+            let path = {
+                let db = shared.lock().unwrap();
+                let game = db.games.iter().find(|g| g.id == id);
+                match category {
+                    "wall" => Some(db.wall.clone()),
+                    "cover" => game.map(|g| g.art().to_owned()),
+                    "shot" => game
+                        .and_then(|g| g.shots.get(parts.next()?.parse::<usize>().ok()?).cloned()),
+                    _ => None,
+                }
+            };
+            path.filter(|p| {
+                picture(p) && fs::metadata(p).is_ok_and(|m| m.len() <= 64 * 1024 * 1024)
+            })
+            .and_then(|p| {
+                let mime = match p.extension()?.to_str()?.to_lowercase().as_str() {
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "webp" => "image/webp",
+                    "avif" => "image/avif",
+                    "gif" => "image/gif",
+                    "bmp" => "image/bmp",
+                    _ => "image/png",
+                };
+                Some((mime, fs::read(p).ok()?))
+            })
+        }
+    };
+    let (mime, data) = result.unwrap_or_else(|| {
+        resp = Response::builder().status(404);
+        ("text/plain", vec![])
+    });
+    resp.header("Content-Type", mime).body(data).unwrap()
+}
+fn view(
+    w: &Window,
+    ctx: &mut WebContext,
+    mini: bool,
+    shared: Shared,
+    proxy: Proxy,
+) -> Result<WebView> {
+    let url = if mini {
+        "http://vault.localhost/mini"
+    } else {
+        "http://vault.localhost/"
+    };
+    Ok(WebViewBuilder::new_with_web_context(ctx)
+        .with_background_color((23, 24, 26, 255))
+        .with_devtools(false)
+        .with_asynchronous_custom_protocol("vault".into(), move |_, req, res| {
+            let db = shared.clone();
+            thread::spawn(move || res.respond(asset(req.uri().path(), &db)));
+        })
+        .with_navigation_handler(move |target| target == url || target == "about:blank")
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<Value>(req.body()) {
+                let _ = proxy.send_event(EventMsg::Command(mini, msg));
+            }
+        })
+        .with_url(url)
+        .build(w)?)
+}
+fn show(win: &Window, view: &WebView, visible: bool) {
+    win.set_visible(visible);
+    if visible {
+        win.set_focus();
+        let _ = view.focus();
+        let _ = view.evaluate_script("window.wake?.()");
+    }
+}
+pub fn run() -> Result<()> {
+    unsafe {
+        let h = CreateMutexW(
+            std::ptr::null(),
+            0,
+            wide(r"Local\GameVault.Desktop.v1").as_ptr(),
+        );
+        ensure!(!h.is_null(), "无法锁定游戏库");
+        ensure!(
+            GetLastError() != ERROR_ALREADY_EXISTS,
+            "GameVault 已在运行，请从任务栏切换"
+        );
+    }
+    let root = data_dir()?;
+    let shared = Arc::new(Mutex::new(Library::load(&root)?));
+    let event_loop = EventLoopBuilder::<EventMsg>::with_user_event().build();
+    let monitor = event_loop.primary_monitor().context("未找到显示器")?;
+    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+    let width = (size.width * 0.91).clamp(880., 1440.);
+    let height = (size.height * 0.88).clamp(580., 920.);
+    let icon = Icon::from_rgba(
+        include_bytes!(concat!(env!("OUT_DIR"), "/icon.rgba")).to_vec(),
+        64,
+        64,
+    )
+    .ok();
+    let main = WindowBuilder::new()
+        .with_title("GameVault  ·  游戏库")
+        .with_window_icon(icon.clone())
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_min_inner_size(LogicalSize::new(840., 560.))
+        .with_position(LogicalPosition::new(
+            (size.width - width) / 2.,
+            (size.height - height) / 2. - 12.,
+        ))
+        .with_decorations(false)
+        .with_visible(false)
+        .build(&event_loop)?;
+    let mini = WindowBuilder::new()
+        .with_title("GameVault  ·  随行助手")
+        .with_window_icon(icon)
+        .with_position(LogicalPosition::new(size.width - 425., 60.))
+        .with_focused(false)
+        .with_inner_size(LogicalSize::new(396., 505.))
+        .with_resizable(false)
+        .with_visible(false)
+        .with_decorations(false)
+        .with_always_on_top(true)
+        .build(&event_loop)?;
+    let mut ctx = WebContext::new(Some(root.join("WebView")));
+    let main_view = view(
+        &main,
+        &mut ctx,
+        false,
+        shared.clone(),
+        event_loop.create_proxy(),
+    )?;
+    let mini_view = view(
+        &mini,
+        &mut ctx,
+        true,
+        shared.clone(),
+        event_loop.create_proxy(),
+    )?;
+    main.set_visible(true);
+    main.set_focus();
+    let _ = main_view.focus();
+    let (tx, rx) = mpsc::channel::<Job>();
+    let p = event_loop.create_proxy();
+    let db = shared.clone();
+    let mut work = Some(thread::spawn(move || worker(root, db, rx, p)));
+    let mut sender = Some(tx);
+    let p = event_loop.create_proxy();
+    thread::spawn(move || system::hotkey(p));
+    let pad_on = Arc::new(AtomicBool::new(false));
+    let flag = pad_on.clone();
+    let p = event_loop.create_proxy();
+    thread::spawn(move || {
+        let mut previous = 0;
+        let mut held = Instant::now();
+        loop {
+            if !flag.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(160));
+                previous = 0;
+                continue;
+            }
+            let b = system::pad();
+            if b != 0 && (previous != b || (b & 15 != 0 && held.elapsed().as_millis() > 240)) {
+                if p.send_event(EventMsg::Pad(b)).is_err() {
+                    break;
+                }
+                held = Instant::now();
+            }
+            previous = b;
+            thread::sleep(Duration::from_millis(28));
+        }
+    });
+    let mut hotkey_failed = false;
+    let mut pad = false;
+    let mut started = false;
+    let mut busy = 0usize;
+    let mut quitting = false;
+    let mut main_ready = false;
+    let mut mini_ready = false;
+    event_loop.run(move |event, _, control| {
+        *control = ControlFlow::Wait;
+        let _keep = &ctx;
+        let fire = |small: bool, script: &str| {
+            let _ = if small { &mini_view } else { &main_view }.evaluate_script(script);
+        };
+        let broadcast = |data: &str| {
+            let js = format!("window.update?.({data},{hotkey_failed})");
+            if main_ready {
+                fire(false, &js)
+            }
+            if mini_ready {
+                fire(true, &js)
+            }
+        };
+        let toggle = || show(&mini, &mini_view, !mini.is_visible());
+        match event {
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if window_id == mini.id() {
+                    mini.set_visible(false)
+                } else {
+                    quitting = true
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(f),
+                ..
+            } if window_id == main.id() => pad_on.store(f && pad, Ordering::Relaxed),
+            Event::UserEvent(m) => match m {
+                EventMsg::Command(small, v) => {
+                    let w = if small { &mini } else { &main };
+                    let action = v["action"].as_str().unwrap_or_default();
+                    match action {
+                        "ready" => {
+                            if small {
+                                mini_ready = true
+                            } else {
+                                main_ready = true
+                            }
+                            fire(
+                                small,
+                                &format!(
+                                    "window.update({},{});",
+                                    serde_json::to_string(&*shared.lock().unwrap()).unwrap(),
+                                    hotkey_failed
+                                ),
+                            );
+                            if !started && !small {
+                                started = true;
+                                busy += 1;
+                                let _ = sender.as_ref().unwrap().send((
+                                    false,
+                                    json!({"action":"init"}),
+                                    None,
+                                ));
+                            }
+                        }
+                        "drag" => {
+                            let _ = w.drag_window();
+                        }
+                        "max" => {
+                            if !pad && !small {
+                                w.set_maximized(!w.is_maximized())
+                            }
+                        }
+                        "min" => w.set_minimized(true),
+                        "close" => {
+                            if small {
+                                w.set_visible(false)
+                            } else {
+                                quitting = true
+                            }
+                        }
+                        "assistant" => toggle(),
+                        "pad" => {
+                            pad = !pad;
+                            main.set_fullscreen(if pad {
+                                Some(Fullscreen::Borderless(main.current_monitor()))
+                            } else {
+                                None
+                            });
+                            pad_on.store(pad, Ordering::Relaxed);
+                            fire(false, &format!("window.controller({pad})"));
+                        }
+                        _ => {
+                            let chosen = if matches!(
+                                action,
+                                "cover" | "wall" | "album" | "saveDir" | "add" | "watch"
+                            ) {
+                                let Some(path) = pick(action) else {
+                                    fire(small, "window.done('')");
+                                    return;
+                                };
+                                Some(path)
+                            } else {
+                                None
+                            };
+                            busy += 1;
+                            let _ = sender.as_ref().unwrap().send((small, v, chosen));
+                        }
+                    }
+                }
+                EventMsg::State(data) => broadcast(&data),
+                EventMsg::Toast(small, msg) => {
+                    busy = busy.saturating_sub(1);
+                    fire(small, &format!("window.done({})", json!(msg)))
+                }
+                EventMsg::Toggle => toggle(),
+                EventMsg::HotkeyFailed => {
+                    hotkey_failed = true;
+                    fire(false, "window.hotkeyFailed=true")
+                }
+                EventMsg::Alarm => {
+                    show(&mini, &mini_view, true);
+                    fire(true, "window.ring()")
+                }
+                EventMsg::Pad(b) => {
+                    if pad && pad_on.load(Ordering::Relaxed) {
+                        fire(false, &format!("window.pad({b})"))
+                    }
+                }
+            },
+            _ => {}
+        }
+        if quitting {
+            if busy == 0 {
+                sender.take();
+                if let Some(h) = work.take() {
+                    let _ = h.join();
+                }
+                *control = ControlFlow::Exit;
+            } else {
+                fire(false, "window.toast('正在完成文件操作，完成后将自动退出')")
+            }
+        }
+    })
+}
