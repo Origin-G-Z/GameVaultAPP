@@ -49,8 +49,9 @@ fn files(p: &Path) -> impl Iterator<Item = PathBuf> {
         .flatten()
         .map(|e| e.path())
 }
-fn cover(root: &Path, id: &str) -> Option<PathBuf> {
+fn artwork(root: &Path, id: &str) -> (PathBuf, PathBuf) {
     let cache = root.join("appcache/librarycache");
+    let mut banners = vec![];
     let mut choices: Vec<_> = WalkDir::new(cache.join(id))
         .max_depth(2)
         .into_iter()
@@ -58,6 +59,10 @@ fn cover(root: &Path, id: &str) -> Option<PathBuf> {
         .filter(|e| e.file_type().is_file())
         .filter_map(|e| {
             let n = e.file_name().to_str()?.to_lowercase();
+            if n.starts_with("library_hero") && !n.contains("blur") && picture(e.path()) {
+                banners.push((!n.contains("schinese"), e.into_path()));
+                return None;
+            }
             let priority = if n.starts_with("library_600x900") || n.starts_with("library_capsule") {
                 0
             } else if n.starts_with("library_header") || n.starts_with("header") {
@@ -79,7 +84,7 @@ fn cover(root: &Path, id: &str) -> Option<PathBuf> {
         })
         .collect();
     choices.sort();
-    choices
+    let cover = choices
         .into_iter()
         .map(|(_, p)| p)
         .chain([
@@ -87,6 +92,15 @@ fn cover(root: &Path, id: &str) -> Option<PathBuf> {
             cache.join(format!("{id}_header.jpg")),
         ])
         .find(|p| p.is_file())
+        .unwrap_or_default();
+    let legacy = cache.join(format!("{id}_library_hero.jpg"));
+    let banner = banners
+        .into_iter()
+        .min()
+        .map(|(_, p)| p)
+        .or_else(|| legacy.is_file().then_some(legacy))
+        .unwrap_or_default();
+    (cover, banner)
 }
 pub fn discover() -> Vec<Game> {
     let mut out = vec![];
@@ -129,10 +143,7 @@ pub fn discover() -> Vec<Game> {
                 continue;
             }
             let mut g = Game::new(format!("steam{app}"), name, "Steam", path);
-            g.cover = steam
-                .as_ref()
-                .and_then(|r| cover(r, app))
-                .unwrap_or_default();
+            (g.cover, g.banner) = steam.as_ref().map(|r| artwork(r, app)).unwrap_or_default();
             g.last = get("LastPlayed").parse().unwrap_or_default();
             out.push(g)
         }
@@ -188,6 +199,27 @@ pub fn discover() -> Vec<Game> {
     }
     out.sort_by_key(|g| std::cmp::Reverse(g.last));
     out
+}
+#[test]
+fn library_artwork_prefers_localized_assets() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("gv-art-{}", millis()));
+    let cache = dir.join("appcache/librarycache/42/revision");
+    fs::create_dir_all(&cache)?;
+    for file in [
+        "library_hero_blur.jpg",
+        "library_hero.jpg",
+        "library_hero_schinese.jpg",
+        "library_header.jpg",
+        "library_capsule_schinese.jpg",
+    ] {
+        fs::write(cache.join(file), b"fixture")?;
+    }
+    let (cover, banner) = artwork(&dir, "42");
+    assert_eq!(cover, cache.join("library_capsule_schinese.jpg"));
+    assert_eq!(banner, cache.join("library_hero_schinese.jpg"));
+    assert_eq!(artwork(&dir, "43"), (PathBuf::new(), PathBuf::new()));
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }
 #[test]
 fn vdf() {

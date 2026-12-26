@@ -34,6 +34,7 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
                 match category {
                     "wall" => Some(db.wall.clone()),
                     "cover" => game.map(|g| g.art().to_owned()),
+                    "banner" => game.map(|g| g.banner.clone()),
                     "shot" => game
                         .and_then(|g| g.shots.get(parts.next()?.parse::<usize>().ok()?).cloned()),
                     _ => None,

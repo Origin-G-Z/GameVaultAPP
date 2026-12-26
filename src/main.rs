@@ -68,6 +68,7 @@ struct Game {
     exe: PathBuf,
     watch: PathBuf,
     cover: PathBuf,
+    banner: PathBuf,
     custom: PathBuf,
     favorite: bool,
     hidden: bool,
@@ -207,6 +208,7 @@ impl Library {
                 old.dir = new.dir;
                 old.exe = new.exe;
                 old.cover = new.cover;
+                old.banner = new.banner;
                 old.last = old.last.max(new.last);
             } else {
                 self.games.push(new)
@@ -293,12 +295,23 @@ impl Library {
             "favorite" => {
                 let g = self.game(id)?;
                 g.favorite = !g.favorite;
-                return Ok(String::new());
+                return Ok(if g.favorite {
+                    "已加入收藏"
+                } else {
+                    "已取消收藏"
+                }
+                .into());
             }
             "hide" => {
                 let g = self.game(id)?;
                 g.hidden = !g.hidden;
-                g.running.clear()
+                g.running.clear();
+                return Ok(if g.hidden {
+                    "已隐藏，可在设置中恢复"
+                } else {
+                    "已恢复到游戏库"
+                }
+                .into());
             }
             "note" => {
                 if id.is_empty() {

@@ -6,6 +6,8 @@ const main = $('#main'),
   header = $('#header'),
   mini = location.pathname === '/mini'
 const icons = {
+  more: 'M5 12h.4 M12 12h.4 M19 12h.4',
+  up: 'M5 15l7-7 7 7',
   lib: 'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
   time: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v6l4 2',
   save: 'M3 5l2-2h13l3 3v15H3z M7 3v6h9V3 M7 21v-8h10v8',
@@ -42,7 +44,7 @@ const esc = (s) =>
     (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
   )
 const btn = (act, key, label = '', title = '', cls = '', val = '') =>
-  `<button data-do="${act}" data-val="${esc(val)}" title="${esc(title || label)}" class="${cls}">${key ? ico(key) : ''}${esc(label)}</button>`
+  `<button data-do="${act}" data-val="${esc(val)}" aria-label="${esc(label || title)}" title="${esc(title || label)}" class="${cls}">${key ? ico(key) : ''}${esc(label)}</button>`
 const send = (action, extra = {}) => window.ipc.postMessage(JSON.stringify({ action, ...extra }))
 const tabNames = ['游戏库', '游玩记录', '存档管理', '回忆相册'],
   tabIcons = ['lib', 'time', 'save', 'photos']
@@ -66,9 +68,7 @@ const date = (t) =>
       })
     : '暂无记录'
 const clip = (s, n) => String(s).padStart(n, '0')
-const html = (node, str) => {
-  if (node.innerHTML !== str) node.innerHTML = str
-}
+
 let db,
   tab = 0,
   filter = 0,
@@ -97,6 +97,7 @@ window.toast = toast
 window.done = (msg) => {
   pending = false
   document.body.classList.remove('busy')
+  if (msg?.includes('失败')) launchId = ''
   if (msg) toast(msg)
   if (refreshAfter && (!msg || msg.includes('失败'))) refreshAfter = ''
   if (msg && !msg.includes('失败') && modal === 'confirm') hide()
@@ -106,7 +107,21 @@ window.done = (msg) => {
   }
 }
 function job(action, extra = {}) {
-  if (pending) return
+  if (pending) return toast('上一项操作正在进行')
+  if (action === 'launch') {
+    if (launchId === extra.id) return toast('已发送启动请求，请稍候')
+    launchId = extra.id
+    recentIndex = 0
+    clearTimeout(launchTimer)
+    launchTimer = setTimeout(() => {
+      launchId = ''
+      $$('[data-do="launch"]').forEach((b) => {
+        if (b.textContent.includes('启动中')) b.innerHTML = ico('play') + '启动游戏'
+      })
+    }, 5000)
+  }
+  if (action === 'backup' || action === 'restore' || action === 'scan')
+    toast({ backup: '正在创建备份…', restore: '正在备份并恢复存档…', scan: '正在扫描本地游戏…' }[action])
   pending = true
   document.body.classList.add('busy')
   send(action, extra)
@@ -124,80 +139,215 @@ function nav() {
 function logo() {
   return '<svg class="logo" width="34" height="34" viewBox="0 0 32 32"><path fill="currentColor" d="M7 3h25l-1.6 6H11.8l-3.4 14h12.2l1-4H15l1.4-6h13L25 29H.5z"/></svg>'
 }
+const menu = $('#menu')
+const saved = (key, fallback = 0) => {
+  try {
+    return Number(localStorage.getItem('gv.' + key) ?? fallback)
+  } catch {
+    return fallback
+  }
+}
+function remember(key, value) {
+  try {
+    localStorage.setItem('gv.' + key, String(value))
+  } catch {}
+}
+layout = saved('layout') === 1 ? 1 : 0
+sort = Math.min(2, Math.max(0, saved('sort')))
+let collapsed = !!saved('collapsed'),
+  platform = '',
+  recentIndex = 0,
+  managerQuery = '',
+  linkedOnly = false,
+  historyRange = 0,
+  detailOrigin = null
+let positions = [0, 0, 0, 0],
+  lastPicked = '',
+  launchId = '',
+  launchTimer
+const recent = () =>
+  all()
+    .filter((g) => g.last || g.running)
+    .sort((a, b) => Number(!!b.running) - Number(!!a.running) || b.last - a.last)
+    .slice(0, 5)
+const backdrop = (g) =>
+  g.banner
+    ? '/banner/' + g.id + '?v=' + revision
+    : g.custom || g.cover
+      ? '/cover/' + g.id + '?v=' + revision
+      : '/ridge'
+function relative(t) {
+  if (!t) return '尚未启动'
+  const today = new Date(),
+    d = new Date(t * 1000)
+  const days = Math.round(
+    (new Date(today.getFullYear(), today.getMonth(), today.getDate()) -
+      new Date(d.getFullYear(), d.getMonth(), d.getDate())) /
+      86400000,
+  )
+  if (days === 0) return '今天 ' + clip(d.getHours(), 2) + ':' + clip(d.getMinutes(), 2)
+  if (days === 1) return '昨天'
+  if (days > 1 && days < 7) return days + ' 天前'
+  return (
+    (today.getFullYear() !== d.getFullYear() ? d.getFullYear() + '/' : '') +
+    (d.getMonth() + 1) +
+    ' 月 ' +
+    d.getDate() +
+    ' 日'
+  )
+}
+function resume() {
+  const gs = recent()
+  if (!gs.length) return ''
+  recentIndex = (recentIndex + gs.length) % gs.length
+  const g = gs[recentIndex]
+  return `<div class="resume">
+ ${g.running ? btn('details', 'pad', '正在游玩', '', 'primary', g.id) : btn('launch', 'play', '继续游玩', '启动 ' + g.name, 'primary', g.id)}
+ <button class="last" data-do="details" data-val="${g.id}" title="${esc(g.name)} · 查看详情">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? '运行中 · ' + dur(g.seconds) : '上次启动 · ' + relative(g.last)}</small></span></button>
+ ${gs.length > 1 ? btn('cycle', 'down', '', '切换最近游戏', 'cycle') : ''}</div>`
+}
 function hero() {
-  let h = new Date().getHours(),
-    greet = h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
-  let gs = all(),
+  const now = new Date(),
+    h = now.getHours()
+  const greet = h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
+  const gs = all(),
     sec = gs.reduce((s, g) => s + g.seconds, 0)
-  return `<section class="hero ${esc(db.scene)} ${db.motion ? 'moving' : ''}">
+  return `<section class="hero ${esc(db.scene)} ${db.motion ? 'moving' : ''}" ${collapsed ? 'hidden' : ''}>
  <div class="view" style="background-image:${db.wall ? 'url(/wall?v=' + revision + '),' : ''}url(/ridge)"></div><div class="shade"></div>
  <div class="dust">${Array.from({ length: 14 }, (_, i) => `<i style="--n:${i};left:${i * 7 + 2}%;top:${25 + ((i * 31) % 74)}%"></i>`).join('')}</div>
- <div class="intro"><div class="kicker"><i></i> PERSONAL SPACE</div>
- <h1>${greet}，${esc(db.player)}<em>.</em></h1>
- <div class="stats">${[
-   ['lib', gs.length, '已收录'],
-   ['star', gs.filter((g) => g.favorite).length, '已收藏'],
-   ['clock', db.track || sec ? (sec / 3600).toFixed(1) : '—', '游玩时长 / h'],
- ]
-   .map(([k, v, l]) => `<div>${ico(k, 19)}<b>${v}</b><span>${l}</span></div>`)
-   .join('')}</div></div>
- ${btn('profile', 'brush', '装扮空间', '', 'decor')}</section>`
+ <div class="intro"><div class="kicker"><i></i>${now.getFullYear()}.${clip(now.getMonth() + 1, 2)}.${clip(now.getDate(), 2)}　${now.toLocaleDateString('zh-CN', { weekday: 'long' })}</div>
+ <h1 title="${esc(db.player)}">${greet}，${esc(db.player)}<em>.</em></h1>
+ <div class="stats">
+ ${btn('filter', 'lib', gs.length + ' 款游戏', '查看全部游戏', '', 0)}
+ ${btn('filter', 'star', gs.filter((g) => g.favorite).length + ' 已收藏', '查看收藏', '', 1)}
+ ${btn('tab', 'clock', sec ? '累计 ' + dur(sec) : db.track ? '累计 0 分钟' : '计时未开启', '查看游玩记录', '', 1)}
+ </div>
+ <div id="resume">${resume()}</div></div>
+ <div class="sceneButtons">${btn('profile', 'brush', '装扮空间')}${btn('fold', 'up', '', '收起个人空间')}</div></section>`
+}
+function matches(g, term) {
+  const name = [g.name, g.platform, g.dir.split(/[\\/]/).pop(), g.id.startsWith('steam') ? g.id.slice(5) : '']
+    .join(' ')
+    .normalize('NFKC')
+    .toLowerCase()
+  return term
+    .toLowerCase()
+    .normalize('NFKC')
+    .trim()
+    .split(/\s+/)
+    .every((s) => name.includes(s))
 }
 function games() {
-  let gs = all().filter(
+  const gs = all().filter(
     (g) =>
-      (!filter || g.favorite) &&
-      [g.name, g.platform, g.dir.split(/[\\/]/).pop()].join(' ').toLowerCase().includes(query.toLowerCase()),
+      padMode || ((!filter || g.favorite) && (!platform || g.platform === platform) && matches(g, query)),
   )
   return gs.sort(
     (a, b) =>
       Number(!!b.running) - Number(!!a.running) ||
-      [b.last - a.last, a.name.localeCompare(b.name, 'zh-CN'), b.seconds - a.seconds][sort],
+      (sort === 1
+        ? a.name.localeCompare(b.name, 'zh-CN')
+        : sort === 2
+          ? b.seconds - a.seconds
+          : b.last - a.last),
   )
 }
 function art(g) {
   return `<div class="art"><div class="fallback"><span>${esc(g.name)}</span></div>${g.custom || g.cover ? `<img draggable="false" loading="lazy" alt="" src="/cover/${g.id}?v=${revision}">` : ''}</div>`
 }
 function card(g, i) {
-  return `<article class="card ${g.running ? 'active' : ''}" data-id="${g.id}" data-idx="${i}" tabindex="0" title="${esc(g.name)}">
- <div class="poster">${art(g)}<span class="platform">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 15)}${g.platform}</span>
- ${btn('favorite', 'star', '', '收藏', g.favorite ? 'fav yes' : 'fav', g.id)}
- ${btn('launch', 'play', g.running ? '运行中' : '启动', '', 'quick', g.id)}</div>
- <div class="caption"><strong>${esc(g.name)}</strong><small>${g.running ? '● 运行中' : g.seconds ? dur(g.seconds) : g.last ? '上次启动 ' + new Date(g.last * 1000).toLocaleDateString('zh-CN') : '尚未启动'}</small></div>
- </article>`
+  return `<article class="card ${g.running ? 'active' : ''}" data-id="${g.id}" data-idx="${i}" tabindex="0" aria-label="${esc(g.name)}">
+ <div class="poster">${art(g)}
+ ${btn('favorite', 'star', '', g.favorite ? '取消收藏' : '加入收藏', g.favorite ? 'fav yes' : 'fav', g.id)}
+ ${g.running ? btn('details', 'pad', '运行中', '', 'quick', g.id) : btn('launch', 'play', launchId === g.id ? '启动中…' : '启动游戏', '', 'quick', g.id)}</div>
+ <div class="caption"><strong title="${esc(g.name)}">${esc(g.name)}</strong>
+ <small title="${esc(g.last ? '上次启动 ' + date(g.last) : '尚未启动')}">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 14)}${esc(g.platform)}<i></i><span>${g.running ? '运行中 · ' + dur(g.seconds) : sort === 2 ? dur(g.seconds) : relative(g.last)}</span></small></div>
+ ${btn('more', 'more', '', '更多操作', 'more', g.id)}</article>`
 }
 function empty(k, title, hint, button = '') {
   return `<div class="empty">${ico(k, 36)}<h3>${title}</h3><p>${hint}</p>${button}</div>`
 }
 function grid() {
-  let list = games()
+  const list = games()
   $('#grid').innerHTML =
     list.map(card).join('') ||
     empty(
       'lib',
-      query ? '未找到匹配的游戏' : filter ? '还没有收藏' : '添加第一款游戏',
-      query
+      query || platform ? '未找到匹配的游戏' : filter ? '还没有收藏' : '添加第一款游戏',
+      query || platform
         ? '试试其他名称或平台'
         : filter
           ? '点击封面右上角的星标即可收藏'
-          : '启动时会自动扫描，也可以手动选择游戏程序。',
-      !query && !filter ? btn('add', 'plus', '添加游戏', '', 'primary') : '',
+          : '打开时自动扫描，也可以手动选择游戏程序。',
+      query || filter || platform
+        ? btn('resetFilter', 'lib', '查看全部游戏')
+        : btn('add', 'plus', '添加游戏', '', 'primary'),
     )
-  $('#count').textContent = clip(list.length, 2)
+  $('#count').textContent = list.length
+  $('#queryClear').hidden = !query
+  $('#queryHint').hidden = !!query
 }
 function library() {
+  const compact = collapsed ? btn('fold', 'down', '', '展开个人空间', 'tool') : ''
   main.innerHTML =
     hero() +
     `<section class="shelf"><div class="bar">
- <h2>我的游戏 <small id="count"></small></h2>
+ ${compact}<h2>我的游戏 <small id="count"></small></h2>
  <div class="seg">${btn('filter', '', '全部', '', !filter ? 'on' : '', 0)}${btn('filter', 'star', '收藏', '', filter ? 'on' : '', 1)}</div>
  <div class="space"></div>
- <label class="search">${ico('search', 17)}<input id="query" value="${esc(query)}" placeholder="搜索游戏" maxlength="90"></label>
- <label class="sort" title="排序方式">${ico('sort')}<select id="sort">${['最近启动', '名称排序', '游玩时长'].map((s, i) => `<option value="${i}" ${sort === i ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+ <div class="search">${ico('search', 17)}<input id="query" value="${esc(query)}" placeholder="搜索游戏" aria-label="搜索游戏" maxlength="90"><kbd id="queryHint">Ctrl F</kbd><button id="queryClear" data-do="clearSearch" aria-label="清除搜索">${ico('close', 15)}</button></div>
+ ${btn('filters', 'sort', platform || ['最近启动', '名称排序', '游玩时长'][sort], '排序与平台筛选', platform ? 'tool filters lit' : 'tool filters')}
  ${btn('layout', layout ? 'grid' : 'list', '', layout ? '网格视图' : '列表视图', 'tool')}
- <div class="divider"></div>${btn('scan', 'scan', '', '重新扫描游戏', 'tool')}${btn('add', 'plus', '添加游戏', '', 'primary')}
+ <div class="divider"></div>${btn('scan', 'scan', '扫描', '重新扫描游戏', 'tool scan')}${btn('add', 'plus', '添加游戏', '', 'primary')}
  </div><div id="grid" class="${layout ? 'rows' : ''}"></div></section>`
   grid()
+  markScroll()
+}
+function markScroll() {
+  const bar = $('.shelf .bar')
+  if (bar)
+    bar.classList.toggle(
+      'pinned',
+      main.scrollTop > 1 && bar.getBoundingClientRect().top <= main.getBoundingClientRect().top + 1,
+    )
+}
+function findTop() {
+  if (main.scrollTop > 0) main.scrollTop = Math.min(main.scrollTop, $('.hero')?.offsetHeight || 0)
+}
+function closeMenu(restore = false) {
+  if (menu.hidden) return
+  menu.hidden = true
+  menu.innerHTML = ''
+  if (restore) menuAnchor?.focus({ preventScroll: true })
+}
+let menuAnchor
+function popup(markup, anchor, x, y) {
+  menuAnchor = anchor
+  menu.innerHTML = markup
+  menu.hidden = false
+  const r = anchor.getBoundingClientRect()
+  menu.style.left =
+    Math.max(6, Math.min(x ?? r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px'
+  const top = y ?? r.bottom + 6
+  menu.style.top =
+    Math.max(6, top + menu.offsetHeight > innerHeight - 6 ? (y ?? r.top) - menu.offsetHeight - 5 : top) + 'px'
+  menu.querySelector('button')?.focus({ preventScroll: true })
+}
+function options(anchor) {
+  const platforms = ['', ...new Set(all().map((g) => g.platform))]
+  popup(
+    `<small>排序方式</small>${['最近启动', '名称排序', '游玩时长'].map((s, i) => btn('sortBy', sort === i ? 'check' : '', s, '', sort === i ? 'lit' : '', i)).join('')}<hr><small>游戏平台</small>${platforms.map((p) => btn('platform', platform === p ? 'check' : '', p || '全部平台', '', platform === p ? 'lit' : '', p)).join('')}`,
+    anchor,
+  )
+}
+function cardMenu(id, anchor, x, y) {
+  const g = game(id)
+  popup(
+    `<small>${esc(g.name)}</small>${g.running ? '' : btn('launch', 'play', '启动游戏', '', 'lit', id)}${btn('favorite', 'star', g.favorite ? '取消收藏' : '加入收藏', '', g.favorite ? 'yes' : '', id)}<hr>${btn('saves', 'save', '管理存档', '', '', id)}${btn('shots', 'photos', '查看截图', '', '', id)}${btn('open', 'folder', '打开游戏目录', '', '', id)}${btn('edit', 'gear', '启动设置', '', '', id)}`,
+    anchor,
+    x,
+    y,
+  )
 }
 function picker(id, blank = '') {
   return `<select id="gamePicker">${blank ? `<option value="">${blank}</option>` : ''}${all()
@@ -208,13 +358,62 @@ function page(body, actions = '') {
   main.innerHTML = `<section class="page"><div class="kicker"><i></i> GAMEVAULT &nbsp;/&nbsp; 0${tab + 1}</div><div class="bar"><h2>${tabNames[tab]}</h2><div class="space"></div>${actions}</div>${body}</section>`
 }
 function historyPage() {
-  const history = db.sessions.slice().reverse()
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  start.setDate(start.getDate() - 6)
+  const history = db.sessions.filter((s) => !historyRange || s.start >= start.getTime() / 1000).reverse()
   const total = history.reduce((a, s) => a + s.seconds, 0)
-  page(`<div class="block privacy"><div><h3>${db.track ? '正在记录游戏时长' : '未授权记录游戏时长'}</h3>
- <p>仅在 GameVault 打开且授权时检查运行中的程序，匹配游戏路径。只在本机保存匹配到的进程名和时间。</p></div>
+  const ranks = new Map()
+  for (const s of history) ranks.set(s.id, (ranks.get(s.id) || 0) + s.seconds)
+  const top = [...ranks].sort((a, b) => b[1] - a[1])[0]
+  const info = history.length
+    ? `<div class="totals">${[
+        ['clock', '累计游玩', dur(total)],
+        ['time', '游玩次数', history.length + ' 次'],
+        ['lib', '游玩最多', game(top[0])?.name || '—'],
+      ]
+        .map(
+          ([k, label, value]) =>
+            `<div>${ico(k, 22)}<div><small>${label}</small><strong>${esc(value)}</strong></div></div>`,
+        )
+        .join('')}</div>`
+    : ''
+  let day = '',
+    rows = ''
+  for (const s of history) {
+    const g = game(s.id),
+      when = new Date(s.start * 1000),
+      current = when.toLocaleDateString('zh-CN', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        weekday: 'short',
+      })
+    if (day !== current) {
+      day = current
+      rows += '<h4>' + day + '</h4>'
+    }
+    rows += `<div class="line record">${g ? art(g) : '<span></span>'}<b>${esc(g?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${clip(when.getHours(), 2)}:${clip(when.getMinutes(), 2)} 开始</span><strong>${dur(s.seconds)}</strong></div>`
+  }
+  page(
+    `<div class="block privacy"><div>${ico('clock', 26)}<div><h3>${db.track ? '正在记录游戏时长' : '开启游玩计时'}</h3><p>授权后，仅在 GameVault 运行时比对程序路径。匹配的游戏进程名和游玩时间只保存在本机。</p></div></div>
  ${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启', '', db.track ? '' : 'primary')}</div>
- <div class="subbar">共 ${history.length} 次游玩　·　${dur(total)}<div class="space"></div>${history.length ? btn('clear', '', '清空记录') : ''}</div>
- ${history.length ? history.map((s) => `<div class="line"><b>${esc(game(s.id)?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${date(s.start)}</span><strong>${dur(s.seconds)}</strong></div>`).join('') : empty('time', '还没有游玩记录', '授权后启动游戏，实际进程运行时才会开始计时。')}`)
+ ${info}${rows || empty('time', '还没有游玩记录', historyRange ? '最近 7 天没有新的记录。' : db.track ? '启动游戏后，匹配的进程和时长会显示在这里。' : '授权后，实际游戏进程运行时才会开始计时。')}
+ ${db.sessions.length ? '<div class="actions"><div class="space"></div>' + btn('clear', '', '清空全部记录', '', 'danger') + '</div>' : ''}`,
+    `<div class="seg">${btn('range', '', '近 7 天', '', historyRange ? 'on' : '', 1)}${btn('range', '', '全部记录', '', !historyRange ? 'on' : '', 0)}</div>`,
+  )
+}
+function managerList() {
+  const save = tab === 2
+  const gs = all().filter((g) => (!linkedOnly || (save ? g.save : g.album)) && matches(g, managerQuery))
+  const list = $('#gameList')
+  list.innerHTML =
+    gs
+      .map(
+        (g) =>
+          `<button data-do="selectGame" data-val="${g.id}" class="${g.id === selected ? 'chosen' : ''}" title="${esc(g.name)}">${art(g)}<span><b>${esc(g.name)}</b><small>${save ? (g.save ? g.backups.length + ' 个备份' : '未指定存档') : g.album ? g.shots.length + ' 张截图' : '未关联相册'}</small></span>${g.id === selected ? ico('right', 16) : ''}</button>`,
+      )
+      .join('') || '<p>没有匹配的游戏</p>'
 }
 function manager() {
   const gs = all()
@@ -224,75 +423,122 @@ function manager() {
     )
     return
   }
-  if (!gs.some((g) => g.id === selected)) selected = gs[0].id
+  if (!gs.some((g) => g.id === selected)) selected = recent()[0]?.id || gs[0].id
+  const scroll = $('#gameList')?.scrollTop,
+    top = $('#workspace')?.scrollTop || 0
+  main.innerHTML = `<div class="manager">
+ <aside><h2>${tabNames[tab]}</h2>
+ <div class="search">${ico('search', 16)}<input id="managerSearch" type="search" aria-label="选择游戏" placeholder="查找游戏" value="${esc(managerQuery)}"></div>
+ <label class="linked"><input id="linkedOnly" type="checkbox" ${linkedOnly ? 'checked' : ''}>只看已关联目录的游戏</label>
+ <div id="gameList"></div></aside><div id="workspace"></div></div>`
+  managerList()
+  if (scroll !== undefined) $('#gameList').scrollTop = scroll
+  else $('#gameList .chosen')?.scrollIntoView({ block: 'nearest' })
+  workspace()
+  $('#workspace').scrollTop = top
+}
+function workspace() {
   const g = game(selected),
     save = tab === 2,
     dir = save ? g.save : g.album
-  const actions =
-    picker(g.id) +
-    btn(
-      save ? 'saveDir' : 'album',
-      'folder',
-      dir ? '更换目录' : save ? '指定存档目录' : '关联截图目录',
-      '',
-      dir ? '' : 'primary',
-    ) +
-    (dir
-      ? save
-        ? btn('backup', 'save', '立即备份', '', 'primary')
-        : btn('refresh', 'scan', '刷新', '', 'primary')
-      : '')
-  let content = dir
-    ? `<div class="subbar"><code>${esc(dir)}</code><div class="space"></div>${save && g.backups.length ? btn('backupFolder', 'folder', '打开备份位置') : !save ? btn('albumFolder', 'folder', '打开目录') : ''}</div>`
-    : ''
+  const change = btn(
+    save ? 'saveDir' : 'album',
+    'folder',
+    dir ? '更换目录' : save ? '指定存档目录' : '关联截图目录',
+    '',
+    dir ? '' : 'primary',
+  )
+  const action = save
+    ? btn('backup', 'save', '立即备份', '', 'primary')
+    : btn('refresh', 'scan', '刷新截图', '', 'primary')
+  let content = `<div class="managerHead" style="--picture:url(${backdrop(g)})"><div class="kicker"><i></i>${esc(g.platform.toUpperCase())}</div><h2>${esc(g.name)}</h2>
+ <div class="actions">${dir ? action + change : change}${btn('details', 'right', '游戏详情', '', '', g.id)}</div></div>`
+  if (dir)
+    content += `<div class="subbar path">${ico('folder', 18)}<code title="${esc(dir)}">${esc(dir)}</code><div class="space"></div>${save && g.backups.length ? btn('backupFolder', 'folder', '打开备份位置') : !save ? btn('albumFolder', 'folder', '打开目录') : ''}</div>`
   if (save) {
     content += g.backups.length
-      ? g.backups
+      ? `<h4>备份历史 · ${g.backups.length}</h4>` +
+        g.backups
           .map(
-            (b) =>
-              `<div class="line"><b>${b.safety ? '恢复前自动备份' : '手动备份'}</b><span>${date(b.stamp / 1000)}</span><code title="${esc(b.source)}">${(b.size / 1048576).toFixed(2)} MB</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`,
+            (b, i) =>
+              `<div class="line"><b>${b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><span>${date(b.stamp / 1000)}</span><code title="${esc(b.source)}">${b.size > 1048576 ? (b.size / 1048576).toFixed(2) + ' MB' : Math.ceil(b.size / 1024) + ' KB'}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`,
           )
           .join('')
       : empty(
           'save',
-          '尚无备份',
-          dir ? '关闭游戏后点击「立即备份」，生成独立副本。' : '选择这款游戏的存档文件夹，备份将保存在本机。',
+          dir ? '尚无备份' : '选择存档所在的文件夹',
+          dir
+            ? '退出游戏后，点击上方的「立即备份」。'
+            : '每次备份都会创建独立副本，恢复前也会自动备份当前存档。',
         )
   } else {
     content += g.shots.length
-      ? `<div class="photos">${g.shots.map((p, i) => `<button data-do="photo" data-val="${i}" title="${esc(p)}"><img loading="lazy" src="/shot/${g.id}/${i}?v=${revision}" alt="${esc(p.split(/[\\/]/).pop())}"></button>`).join('')}</div>`
+      ? `<h4>全部截图 · ${g.shots.length}</h4><div class="photos">${g.shots.map((p, i) => `<button data-do="photo" data-val="${i}" title="${esc(p)}"><img loading="lazy" src="/shot/${g.id}/${i}?v=${revision}" alt="${esc(p.split(/[\\/]/).pop())}"><span>${esc(p.split(/[\\/]/).pop())}</span></button>`).join('')}</div>`
       : empty(
           'photos',
-          '相册里还没有截图',
-          dir
-            ? '未找到支持的图片，放入截图后可点击刷新。'
-            : '按游戏关联截图目录，图片按修改时间排列，原文件保留在原处。',
+          dir ? '还没有截图' : '选择保存截图的文件夹',
+          dir ? '放入图片后，点击上方的「刷新截图」。' : '截图按修改时间从新到旧排列。原图保留在原处。',
         )
   }
-  page(content, actions)
+  $('#workspace').innerHTML = content
 }
 function dialog(title, body, cls = '') {
+  if (layer.hidden) detailOrigin = document.activeElement
+  const oldFocus = layer.querySelector(':focus')?.dataset.do
+  const oldScroll = layer.querySelector('.dialog')?.scrollTop || 0
   layer.hidden = false
-  layer.innerHTML = `<section class="dialog ${cls}"><div class="title"><h2>${esc(title)}</h2><div class="space"></div>${btn('dismiss', 'close', '', '关闭')}</div>${body}</section>`
+  main.inert = true
+  header.inert = true
+  layer.innerHTML = `<section class="dialog ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1"><div class="title"><h2>${esc(title)}</h2><div class="space"></div>${btn('dismiss', 'close', '', '关闭 · Esc')}</div>${body}</section>`
+  const panel = layer.firstElementChild
+  panel.scrollTop = oldScroll
+  ;(panel.querySelector('[data-do="' + oldFocus + '"]') || panel).focus({ preventScroll: true })
 }
 function hide() {
   modal = ''
   layer.hidden = true
   layer.innerHTML = ''
+  main.inert = false
+  header.inert = false
+  if (detailOrigin?.isConnected) detailOrigin.focus({ preventScroll: true })
+  else if (lastPicked) $('#grid [data-id="' + lastPicked + '"]')?.focus({ preventScroll: true })
+  detailOrigin = null
 }
 function details(id) {
   selected = id
+  lastPicked = id
   modal = 'details'
   const g = game(id)
+  const count = games().length
   dialog(
     '游戏详情',
-    `<div class="detail"><div>${art(g)}${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}</div>
- <div><div class="subbar"><span class="badge">${g.platform}</span><div class="space"></div>${btn('favorite', 'star', g.favorite ? '已收藏' : '收藏', '', g.favorite ? 'yes' : '', g.id)}</div>
- <h3>${esc(g.name)}</h3><p>${g.running ? '运行中 · ' + esc(g.running) : '上次启动　' + date(g.last)}<br>累计游玩　${dur(g.seconds)}</p>
- <div class="actions">${btn('launch', 'play', g.running ? '正在运行' : '启动游戏', '', 'primary', id)}${btn('edit', 'gear', '启动设置')}</div>
- <div class="actions">${btn('saves', 'save', '存档')}${btn('shots', 'photos', '截图')}${btn('open', 'folder', '目录')}</div></div></div>`,
+    `<div class="gameScene" style="--picture:url(${backdrop(g)})">
+ ${!tab && count > 1 ? `<div class="switcher">${btn('step', 'left', '', '上一款 · ←', '', -1)}${btn('step', 'right', '', '下一款 · →', '', 1)}</div>` : ''}
+ <div class="gameHeading"><div class="kicker"><i></i>${esc(g.platform.toUpperCase())}</div><h3>${esc(g.name)}</h3></div></div>
+ <div class="detail"><div class="actions">
+ ${g.running ? '<b class="lit">● 游戏运行中</b>' : btn('launch', 'play', launchId === id ? '启动中…' : '启动游戏', '', 'primary', id)}
+ ${btn('favorite', 'star', g.favorite ? '已收藏' : '收藏', '', g.favorite ? 'yes' : '', id)}
+ <div class="space"></div>${btn('edit', 'gear', '启动设置')}${btn('open', 'folder', '', '打开游戏目录')}</div>
+ <div class="miniStats"><div><small>上次启动</small><strong>${date(g.last)}</strong></div><div><small>累计游玩</small><strong id="detailTime">${db.track || g.seconds ? dur(g.seconds) : '计时未开启'}</strong></div><div><small>计时进程</small><strong>${esc(g.running || g.watch.split(/[\\/]/).pop() || '自动匹配')}</strong></div></div>
+ <div class="links">${[
+   ['saves', 'save', '存档管理', g.backups.length + ' 个备份'],
+   ['shots', 'photos', '回忆相册', g.shots.length + ' 张截图'],
+ ]
+   .map(
+     ([a, k, t, l]) =>
+       `<button data-do="${a}" data-val="${id}">${ico(k, 22)}<span>${t}<small>${l}</small></span>${ico('right', 15)}</button>`,
+   )
+   .join('')}</div>
+ <div class="actions">${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}<div class="space"></div><small>Esc 返回</small></div>
+ </div>`,
     'wide',
   )
+}
+function step(by) {
+  const gs = games()
+  if (!gs.length || tab !== 0) return
+  const i = gs.findIndex((g) => g.id === selected)
+  details(gs[(Math.max(i, 0) + by + gs.length) % gs.length].id)
 }
 function edit() {
   const g = game(selected)
@@ -337,7 +583,7 @@ function settings() {
  <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
  <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
  ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.1.0　 PREVIEW</div>`,
+ <div class="version">GAMEVAULT　/　0.2.0　 PREVIEW</div>`,
   )
 }
 function confirmAction(what, val) {
@@ -411,11 +657,19 @@ function render() {
   main.scrollTop = top
 }
 function go(t) {
+  positions[tab] = main.scrollTop
+  if (t === tab) positions[t] = 0
+  if (tab !== t) {
+    managerQuery = ''
+    linkedOnly = false
+  }
   hide()
   tab = t
   main.scrollTop = 0
   nav()
   render()
+  main.scrollTop = positions[t]
+  markScroll()
 }
 function bigScreen() {
   const gs = games()
@@ -428,20 +682,22 @@ function bigScreen() {
 function focusGame() {
   const g = games()[focusIndex],
     els = $$('#slider button')
+  if (g) $('.console').style.setProperty('--console-art', 'url(' + backdrop(g) + ')')
   $('#current').textContent = g ? (g.favorite ? '★  ' : '') + g.name : '暂无游戏'
   els.forEach((b, i) => b.classList.toggle('selected', i === focusIndex))
   els[focusIndex]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
 }
 window.controller = (on) => {
+  if (on) positions[tab] = main.scrollTop
+  closeMenu()
   padMode = on
   document.body.classList.toggle('pad', on)
   hide()
   if (on) {
-    query = ''
-    filter = 0
     focusIndex = 0
   }
   render()
+  main.scrollTop = on ? 0 : positions[tab]
 }
 window.pad = (b) => {
   if (!padMode || !document.hasFocus()) return
@@ -464,6 +720,7 @@ window.update = (state, failed) => {
   document.documentElement.style.setProperty('--accent', db.accent)
   const structure = JSON.stringify([
     db.track,
+    db.sessions.length,
     db.motion,
     db.scene,
     db.player,
@@ -477,6 +734,7 @@ window.update = (state, failed) => {
       g.running,
       g.custom,
       g.cover,
+      g.banner,
       g.save,
       g.album,
       g.shots.length,
@@ -505,24 +763,120 @@ window.update = (state, failed) => {
     helper(changed && !dirty)
     return
   }
-  if (changed || tab === 1 || !$('#main').children.length) {
-    const focus = $('#query') === document.activeElement
+  if (changed || (tab === 1 && !padMode) || !main.children.length) {
+    closeMenu()
+    const field = document.activeElement === $('#managerSearch') ? '#managerSearch' : '#query'
+    const saveCursor =
+      $(field) === document.activeElement ? [$(field).selectionStart, $(field).selectionEnd] : null
+
     render()
-    if (focus) $('#query')?.focus()
+    if (saveCursor && $(field)) {
+      $(field).focus({ preventScroll: true })
+      $(field).setSelectionRange(...saveCursor)
+    }
   } else if (tab === 0 && !padMode) {
-    const n = $('.stats div:last-child b')
-    if (n && db.track) n.textContent = (all().reduce((s, g) => s + g.seconds, 0) / 3600).toFixed(1)
-    $$('.card.active small').forEach(
-      (e) => (e.textContent = '● 运行中 · ' + dur(game(e.closest('.card').dataset.id).seconds)),
-    )
+    if (db.track) {
+      const n = $('.stats button:last-child')
+      if (n) n.innerHTML = ico('clock') + '累计 ' + dur(all().reduce((s, g) => s + g.seconds, 0))
+      $$('.card.active small span').forEach(
+        (e) => (e.textContent = '运行中 · ' + dur(game(e.closest('.card').dataset.id).seconds)),
+      )
+      const last = $('#resume .last')
+      if (last && game(last.dataset.val)?.running)
+        last.querySelector('small').textContent = '运行中 · ' + dur(game(last.dataset.val).seconds)
+    }
   }
-  if (modal === 'details') details(selected)
+  if (modal === 'details') {
+    if (changed) details(selected)
+    else if (game(selected)?.running) $('#detailTime').textContent = dur(game(selected).seconds)
+  }
   if (modal === 'settings' && changed) settings()
 }
 let refreshAfter = ''
-function act(action, val) {
+function act(action, val, anchor) {
   const data = { id: val || selected }
   switch (action) {
+    case 'details':
+      if (game(data.id)) details(data.id)
+      break
+    case 'cycle':
+      popup(
+        '<small>最近游玩</small>' +
+          recent()
+            .map((g, i) =>
+              btn(
+                'chooseRecent',
+                i === recentIndex ? 'check' : '',
+                g.name,
+                g.name,
+                i === recentIndex ? 'lit' : '',
+                i,
+              ),
+            )
+            .join(''),
+        anchor,
+      )
+      break
+    case 'chooseRecent':
+      recentIndex = Number(val)
+      $('#resume').innerHTML = resume()
+      $('#resume .cycle')?.focus({ preventScroll: true })
+      break
+    case 'range':
+      historyRange = Number(val)
+      historyPage()
+      break
+    case 'more':
+      cardMenu(val, anchor)
+      break
+    case 'filters':
+      options(anchor)
+      break
+    case 'step':
+      step(Number(val))
+      break
+    case 'selectGame':
+      selected = val
+      lastPicked = val
+      $$('#gameList button').forEach((b) => {
+        b.classList.toggle('chosen', b.dataset.val === val)
+        b.querySelector('svg')?.remove()
+      })
+      anchor.insertAdjacentHTML('beforeend', ico('right', 16))
+      workspace()
+      $('#workspace').scrollTop = 0
+      break
+    case 'sortBy':
+      sort = Number(val)
+      remember('sort', sort)
+      library()
+      findTop()
+      break
+    case 'platform':
+      platform = val
+      library()
+      findTop()
+      break
+    case 'clearSearch':
+      query = ''
+      $('#query').value = ''
+      grid()
+      $('#query').focus({ preventScroll: true })
+      findTop()
+      break
+    case 'resetFilter':
+      platform = ''
+      query = ''
+      filter = 0
+      library()
+      findTop()
+      break
+    case 'fold':
+      collapsed = !collapsed
+      remember('collapsed', +collapsed)
+      main.scrollTop = 0
+      library()
+      break
     case 'tab':
       go(Number(val))
       break
@@ -534,11 +888,22 @@ function act(action, val) {
       break
     case 'filter':
       filter = Number(val)
+      if (anchor?.closest('.hero')) {
+        platform = ''
+        query = ''
+      }
       library()
+      findTop()
       break
     case 'layout':
       layout = 1 - layout
+      remember('layout', layout)
+      const first = $$('.card').find(
+        (c) => c.getBoundingClientRect().bottom > $('.shelf .bar').getBoundingClientRect().bottom,
+      )
+      const sticky = main.scrollTop >= $('.hero').offsetHeight
       library()
+      if (first && sticky) $('#grid [data-id="' + first.dataset.id + '"]')?.scrollIntoView({ block: 'start' })
       break
     case 'dismiss':
       hide()
@@ -565,12 +930,15 @@ function act(action, val) {
       job(action, data)
       break
     case 'saves':
+      selected = data.id
       go(2)
       break
     case 'shots':
+      selected = data.id
       go(3)
       break
     case 'edit':
+      selected = data.id
       edit()
       break
     case 'saveEdit':
@@ -656,7 +1024,13 @@ function act(action, val) {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]'),
     card = e.target.closest('.card')
-  if (b) act(b.dataset.do, b.dataset.val)
+  if (!menu.hidden && !menu.contains(e.target) && (menuAnchor === b || card || b?.dataset.do === 'launch')) {
+    closeMenu()
+    return
+  }
+  closeMenu()
+  if (b) act(b.dataset.do, b.dataset.val, b)
+  else if (e.target.closest('.search')) e.target.closest('.search').querySelector('input').focus()
   else if (card) details(card.dataset.id)
   else if (e.target === layer) hide()
 })
@@ -666,10 +1040,6 @@ document.addEventListener('mousedown', (e) => {
 })
 document.addEventListener('change', (e) => {
   const el = e.target
-  if (el.id === 'sort') {
-    sort = Number(el.value)
-    grid()
-  }
   if (el.id === 'gamePicker') {
     if (mini && dirty) {
       send('note', { id: selected, text: $('#memo').value })
@@ -685,6 +1055,16 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'query') {
     query = e.target.value
     grid()
+    findTop()
+  }
+  if (e.target.id === 'managerSearch') {
+    managerQuery = e.target.value
+    managerList()
+    $('#gameList').scrollTop = 0
+  }
+  if (e.target.id === 'linkedOnly') {
+    linkedOnly = e.target.checked
+    managerList()
   }
   if (e.target.id === 'memo') dirty = true
 })
@@ -697,8 +1077,50 @@ document.addEventListener(
 )
 document.addEventListener('contextmenu', (e) => {
   if (!e.target.matches('input,textarea')) e.preventDefault()
+  const card = e.target.closest('.card')
+  if (card) cardMenu(card.dataset.id, card, e.clientX, e.clientY)
 })
 document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return
+  if (!menu.hidden) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeMenu(true)
+      return
+    }
+    if (['ArrowDown', 'ArrowUp', 'Tab'].includes(e.key)) {
+      e.preventDefault()
+      const options = $$('#menu button')
+      const by = e.key === 'ArrowUp' || e.shiftKey ? -1 : 1
+      options[(options.indexOf(document.activeElement) + options.length + by) % options.length].focus()
+      return
+    }
+  }
+  if (modal) {
+    if (e.key === 'Tab') {
+      const buttons = $$('#layer button,#layer input,#layer select,#layer textarea').filter(
+        (b) => !b.disabled,
+      )
+      const i = buttons.indexOf(document.activeElement)
+      if (e.shiftKey && i <= 0) {
+        e.preventDefault()
+        buttons.at(-1).focus()
+      } else if (!e.shiftKey && i === buttons.length - 1) {
+        e.preventDefault()
+        buttons[0].focus()
+      }
+    }
+    if (e.key === 'Escape') {
+      hide()
+      return
+    }
+    if (modal === 'details' && ['ArrowRight', 'ArrowLeft'].includes(e.key))
+      step(e.key === 'ArrowRight' ? 1 : -1)
+    if (modal === 'photo' && ['ArrowRight', 'ArrowLeft'].includes(e.key))
+      photo(albumIndex + (e.key === 'ArrowRight' ? 1 : -1))
+    if (e.key === 'Enter' && e.target.matches('input') && modal === 'edit') act('saveEdit')
+    return
+  }
   if (e.key === 'F11' && !mini) {
     e.preventDefault()
     send('pad')
@@ -722,15 +1144,58 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (mini) send('close')
-    else hide()
+    else if ($('#query') && query) act('clearSearch')
+    else if ($('#managerSearch') && managerQuery) {
+      $('#managerSearch').value = managerQuery = ''
+      managerList()
+    } else document.activeElement.blur()
+  }
+  if (e.target.id === 'query' && ['Enter', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    const card = $('.card')
+    if (card) {
+      card.focus()
+      if (e.key === 'Enter') details(card.dataset.id)
+    }
+    return
+  }
+  if (e.target.id === 'managerSearch' && ['Enter', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    const first = $('#gameList button')
+    first?.focus()
+    if (e.key === 'Enter') first?.click()
+    return
+  }
+  if (e.target.closest('#gameList') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    const choices = $$('#gameList button')
+    const next = choices[choices.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1)]
+    next?.focus()
+    return
+  }
+  if (e.target.matches('.card') && e.key.startsWith('Arrow')) {
+    const cards = $$('.card'),
+      i = cards.indexOf(e.target)
+    const cols = layout ? 1 : getComputedStyle($('#grid')).gridTemplateColumns.split(' ').length
+    const next = cards[i + { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -cols, ArrowDown: cols }[e.key]]
+    e.preventDefault()
+    if (next) {
+      next.focus({ preventScroll: true })
+      next.scrollIntoView({ block: 'nearest' })
+    }
+  }
+  if (e.target.matches('.card') && e.key === 'F10' && e.shiftKey) {
+    e.preventDefault()
+    cardMenu(e.target.dataset.id, e.target)
   }
   if (e.key === 'Enter' && e.target.matches('.card')) details(e.target.dataset.id)
-  if (modal === 'photo' && ['ArrowLeft', 'ArrowRight'].includes(e.key))
-    photo(albumIndex + (e.key === 'ArrowLeft' ? -1 : 1))
   if (e.ctrlKey && e.key === 'f' && !modal && !mini) {
     e.preventDefault()
-    go(0)
-    $('#query').focus()
+    closeMenu()
+    if (tab === 1) go(0)
+    const field = $('#query') || $('#managerSearch')
+    field?.focus({ preventScroll: true })
+    field?.select()
   }
   if (e.ctrlKey && e.key === 's' && mini) {
     e.preventDefault()
@@ -741,5 +1206,18 @@ if (mini) {
   document.body.classList.add('mini')
   setInterval(updateClock, 500)
 }
+main.addEventListener(
+  'scroll',
+  () => {
+    closeMenu()
+    markScroll()
+  },
+  { passive: true },
+)
+window.addEventListener('resize', () => {
+  closeMenu()
+  markScroll()
+})
+window.addEventListener('blur', () => closeMenu())
 nav()
 send('ready')
