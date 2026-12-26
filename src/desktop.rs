@@ -245,22 +245,8 @@ pub fn run() -> Result<()> {
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
                         "findSaves" if !small => {
-                            let id = v["id"].as_str().unwrap_or("").to_owned();
-                            let (g, uid) = {
-                                let db = shared.lock().unwrap();
-                                (
-                                    db.games.iter().find(|g| g.id == id).cloned(),
-                                    db.steam.uid(),
-                                )
-                            };
-                            let p = proxy.clone();
-                            thread::spawn(move || {
-                                let items = g.map(|g| saves::discover(&g, uid)).unwrap_or_default();
-                                let _ = p.send_event(EventMsg::Candidates(
-                                    id,
-                                    serde_json::to_string(&items).unwrap(),
-                                ));
-                            });
+                            busy += 1;
+                            let _ = sender.as_ref().unwrap().send((false, v, None));
                         }
                         "openSteam" => {
                             if steam_net::open("steam://open/main").is_err() {
@@ -373,10 +359,17 @@ pub fn run() -> Result<()> {
                         }
                     }
                 }
-                EventMsg::Candidates(id, list) => fire(
-                    false,
-                    &format!("window.candidates({},{});", json!(id), list),
-                ),
+                EventMsg::Candidates(id, request, list, error) => {
+                    busy = busy.saturating_sub(1);
+                    fire(
+                        false,
+                        &format!(
+                            "window.candidates({},{request},{list},{});",
+                            json!(id),
+                            json!(error)
+                        ),
+                    )
+                }
                 EventMsg::Steam(serial, result) => {
                     if serial != steam_serial {
                         return;

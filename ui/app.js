@@ -53,6 +53,7 @@ let steamTask = '',
   startupSync = false,
   steamMode = '',
   candidatesFor = '',
+  lookupRequest = 0,
   knownFolders = []
 const cloudOnly = (g) => g.platform === 'Steam' && !g.dir
 const lastTime = (g) => Math.max(g.last, g.steam_last || 0)
@@ -103,12 +104,27 @@ function lookup() {
   candidatesFor = selected
   knownFolders = []
   $('#suggestions').innerHTML = '<p>正在检查 Steam 云存档规则和本机目录…</p>'
-  send('findSaves', { id: selected })
+  send('findSaves', { id: selected, request: ++lookupRequest })
 }
-window.candidates = (id, items) => {
-  if (id !== selected || id !== candidatesFor || !$('#suggestions')) return
+window.candidates = (id, request, items, error) => {
+  if (id !== selected || id !== candidatesFor || request !== lookupRequest || !$('#suggestions')) return
   knownFolders = items
   const g = game(id)
+  if (error) {
+    $('#suggestions').innerHTML = `<p role="alert">${esc(error)}</p>${btn('findSaves', 'scan', '重新查找')}`
+    return
+  }
+  if (items.length === 1 && !g.save) {
+    // The worker persisted the directory and will publish the updated library next.
+    $('#suggestions').hidden = true
+    return
+  }
+  const multiple = items.length > 1
+  const heading = multiple
+    ? `找到 ${items.length} 个存档目录，请选择要使用的目录`
+    : items.length
+      ? '找到 1 个存档目录'
+      : '未找到存档目录'
   const rows = items
     .map(
       (
@@ -119,7 +135,7 @@ window.candidates = (id, items) => {
     )
     .join('')
   $('#suggestions').innerHTML =
-    `<div class="subbar"><b>找到 ${items.length} 个候选目录</b><div class="space"></div>${btn('findSaves', 'scan', '重新查找')}</div>${rows || '<p>未找到有文件的存档目录。可先运行游戏并保存一次，或手动选择文件夹。</p>'}${items.length ? '<p>云同步目录也可能包含配置文件。请核对目录后再关联，关联不会写入存档。</p>' : ''}`
+    `<div class="subbar"><b role="status" class="${multiple ? 'lit' : ''}">${heading}</b><div class="space"></div>${btn('findSaves', 'scan', '重新查找')}</div>${rows || '<p>可先运行游戏并保存一次，或手动选择文件夹。</p>'}${multiple ? '<p>云同步目录也可能包含配置文件。请核对路径和修改时间后选择，关联不会写入存档。</p>' : ''}`
 }
 function adopt(token) {
   const candidate = knownFolders.find((c) => c.token === token)
@@ -221,6 +237,19 @@ function nav() {
  <nav>${tabNames.map((s, i) => btn('tab', tabIcons[i], s, '', tab === i ? 'on' : '', i)).join('')}</nav><div class="space"></div>
  ${btn('steamPanel', 'steam', db?.steam?.id ? 'Steam' : '绑定 Steam', 'Steam 账号与同步', 'steamNav' + (db?.steam?.id ? ' connected' : ''))}${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
  <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', '退出')}`
+  updateSaveNotice()
+}
+function needsChoice(g) {
+  return !g.save && g.save_choices > 1
+}
+function updateSaveNotice() {
+  const button = $('nav [data-val="2"]')
+  if (!button || !db) return
+  const count = all().filter(needsChoice).length
+  if (count) button.dataset.waiting = count
+  else delete button.dataset.waiting
+  button.title = count ? `存档管理 · ${count} 款游戏需要选择存档目录` : '存档管理'
+  button.setAttribute('aria-label', button.title)
 }
 function logo() {
   return '<svg class="logo" width="34" height="34" viewBox="0 0 32 32"><path fill="currentColor" d="M7 3h25l-1.6 6H11.8l-3.4 14h12.2l1-4H15l1.4-6h13L25 29H.5z"/></svg>'
@@ -512,14 +541,19 @@ function historyPage() {
 function managerList() {
   const save = tab === 2
   const gs = all().filter((g) => (!linkedOnly || (save ? g.save : g.album)) && matches(g, managerQuery))
+  if (save) gs.sort((a, b) => Number(needsChoice(b)) - Number(needsChoice(a)))
   const list = $('#gameList')
   list.innerHTML =
     gs
       .map(
         (g) =>
-          `<button data-do="selectGame" data-val="${g.id}" class="${g.id === selected ? 'chosen' : ''}" title="${esc(g.name)}">${art(g)}<span><b>${esc(g.name)}</b><small>${save ? (g.save ? g.backups.length + ' 个备份' : '未指定存档') : g.album ? g.shots.length + ' 张截图' : '未关联相册'}</small></span>${g.id === selected ? ico('right', 16) : ''}</button>`,
+          `<button data-do="selectGame" data-val="${g.id}" class="${g.id === selected ? 'chosen' : ''}" title="${esc(g.name)}">${art(g)}<span><b>${esc(g.name)}</b><small>${save ? saveStatus(g) : g.album ? g.shots.length + ' 张截图' : '未关联相册'}</small></span>${g.id === selected ? ico('right', 16) : ''}</button>`,
       )
       .join('') || '<p>没有匹配的游戏</p>'
+}
+function saveStatus(g) {
+  if (g.save) return g.backups.length ? g.backups.length + ' 个备份' : g.save_auto ? '已自动关联' : '已关联'
+  return g.save_choices > 1 ? `<span class="lit">${g.save_choices} 个目录 · 待选择</span>` : '未指定存档'
 }
 function manager() {
   const gs = all()
@@ -544,6 +578,7 @@ function manager() {
   $('#workspace').scrollTop = top
 }
 function workspace() {
+  lookupRequest++
   const g = game(selected),
     save = tab === 2,
     dir = save ? g.save : g.album
@@ -560,7 +595,7 @@ function workspace() {
   let content = `<div class="managerHead" style="--picture:url(${backdrop(g)})"><div class="kicker"><i></i>${esc(g.platform.toUpperCase())}</div><h2>${esc(g.name)}</h2>
  <div class="actions">${dir ? action + change : change}${save && dir ? btn('findSaves', 'scan', '自动查找') : ''}${btn('details', 'right', '游戏详情', '', '', g.id)}</div></div>`
   if (dir)
-    content += `<div class="subbar path">${ico('folder', 18)}<code title="${esc(dir)}">${esc(dir)}</code><div class="space"></div>${save && g.backups.length ? btn('backupFolder', 'folder', '打开备份位置') : !save ? btn('albumFolder', 'folder', '打开目录') : ''}</div>`
+    content += `<div class="subbar path">${ico('folder', 18)}${save && g.save_auto ? '<small class="lit autoPath">已自动关联</small>' : ''}<code title="${esc(dir)}">${esc(dir)}</code><div class="space"></div>${save && g.backups.length ? btn('backupFolder', 'folder', '打开备份位置') : !save ? btn('albumFolder', 'folder', '打开目录') : ''}</div>`
   if (save) {
     content += '<section id="suggestions" ' + (dir ? 'hidden' : '') + '></section>'
     content += g.backups.length
@@ -694,7 +729,7 @@ function settings() {
  <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
  <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
  ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.3.0　 PREVIEW</div>`,
+ <div class="version">GAMEVAULT　/　0.3.1　 PREVIEW</div>`,
   )
 }
 function confirmAction(what, val) {
@@ -830,6 +865,7 @@ let oldStructure = ''
 window.update = (state, failed) => {
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
   db = state
+  if (!mini) updateSaveNotice()
   if (!mini && steamChanged) {
     nav()
     if (!db.steam.id) steamMode = ''
@@ -866,6 +902,7 @@ window.update = (state, failed) => {
       g.steam_minutes,
       g.steam_last,
       g.save,
+      g.save_auto,
       g.album,
       g.shots.length,
       g.backups.length,
@@ -903,6 +940,11 @@ window.update = (state, failed) => {
     if (saveCursor && $(field)) {
       $(field).focus({ preventScroll: true })
       $(field).setSelectionRange(...saveCursor)
+    }
+  } else if (tab === 2 && !padMode) {
+    for (const button of $$('#gameList button')) {
+      const g = game(button.dataset.val)
+      if (g && !g.save) button.querySelector('small').innerHTML = saveStatus(g)
     }
   } else if (tab === 0 && !padMode) {
     if (db.track) {

@@ -84,6 +84,9 @@ struct Game {
     steam_last: u64,
     note: String,
     save: PathBuf,
+    save_auto: bool,
+    #[serde(skip_deserializing)]
+    save_choices: usize,
     backups: Vec<vault::Backup>,
     album: PathBuf,
     shots: Vec<PathBuf>,
@@ -231,6 +234,26 @@ impl Library {
             .find(|g| g.id == id)
             .context("请先选择游戏")
     }
+    fn scan_saves(&mut self, root: &Path) -> (usize, usize) {
+        let scan = saves::Scan::new(
+            self.games.iter().filter(|g| {
+                !g.hidden && g.save.as_os_str().is_empty() && !g.dir.as_os_str().is_empty()
+            }),
+            self.steam.uid(),
+        );
+        let (mut linked, mut choices) = (0, 0);
+        for g in &mut self.games {
+            if g.hidden || !g.save.as_os_str().is_empty() || !g.dir.is_dir() {
+                continue;
+            }
+            match scan.resolve(root, g).len() {
+                0 => {}
+                1 => linked += 1,
+                _ => choices += 1,
+            }
+        }
+        (linked, choices)
+    }
     fn apply(&mut self, root: &Path, v: &Value, chosen: Option<PathBuf>) -> Result<String> {
         let get = |k: &str| v[k].as_str().unwrap_or("");
         let id = get("id");
@@ -271,6 +294,8 @@ impl Library {
                     return Ok(String::new());
                 }
                 g.save = c.path;
+                g.save_auto = false;
+                g.save_choices = 0;
                 return Ok("已关联存档目录，可在退出游戏后备份".into());
             }
             "scan" | "init" => {
@@ -282,8 +307,14 @@ impl Library {
                 }
                 let found = games.len();
                 let count = self.merge(games);
+                let (linked, choices) = self.scan_saves(root);
                 if action == "scan" {
-                    return Ok(format!("识别到 {found} 项，新增 {count} 项"));
+                    let mut msg =
+                        format!("识别到 {found} 项，新增 {count} 项，自动关联 {linked} 个存档目录");
+                    if choices > 0 {
+                        msg.push_str(&format!("。另有 {choices} 款游戏需在存档管理中选择目录"));
+                    }
+                    return Ok(msg);
                 }
                 return Ok(String::new());
             }
@@ -401,7 +432,10 @@ impl Library {
             "saveDir" => {
                 let p = path()?;
                 vault::validate(root, &p)?;
-                self.game(id)?.save = p
+                let g = self.game(id)?;
+                g.save = p;
+                g.save_auto = false;
+                g.save_choices = 0;
             }
             "album" => {
                 let g = self.game(id)?;
@@ -489,7 +523,7 @@ impl Library {
 #[derive(Debug)]
 enum EventMsg {
     Steam(u64, Result<steam::Snapshot, String>),
-    Candidates(String, String),
+    Candidates(String, u64, String, String),
     Command(bool, Value),
     State(String),
     Toast(bool, String),
@@ -509,6 +543,37 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
     loop {
         let mut push = false;
         match rx.recv_timeout(Duration::from_millis(350)) {
+            Ok((false, v, _)) if v["action"] == "findSaves" => {
+                let id = v["id"].as_str().unwrap_or_default();
+                let request = v["request"].as_u64().unwrap_or_default();
+                let uid = db.steam.uid();
+                let mut error = String::new();
+                let mut items = Vec::new();
+                if let Some(index) = db.games.iter().position(|g| g.id == id && !g.hidden) {
+                    // Serialize discovery with manual directory changes. Never let an
+                    // older lookup overwrite a newer selection or save on an error.
+                    let mut next = db.games[index].clone();
+                    items = saves::Scan::new([&next], uid).resolve(&root, &mut next);
+                    if next.save != db.games[index].save {
+                        let previous = std::mem::replace(&mut db.games[index], next);
+                        if let Err(e) = db.save(&root) {
+                            db.games[index] = previous;
+                            error = format!("无法保存自动关联的目录：{e}");
+                        } else {
+                            push = true;
+                        }
+                    } else if next.save_choices != db.games[index].save_choices {
+                        db.games[index].save_choices = next.save_choices;
+                        push = true;
+                    }
+                }
+                let _ = proxy.send_event(EventMsg::Candidates(
+                    id.to_owned(),
+                    request,
+                    serde_json::to_string(&items).unwrap(),
+                    error,
+                ));
+            }
             Ok((mini, v, path)) => {
                 let action = v["action"].as_str().unwrap_or("");
                 let mut next = db.clone();

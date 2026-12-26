@@ -166,9 +166,14 @@ impl Finder {
         if count == 0 || (guess && !useful) {
             return;
         }
-        self.seen.insert(path.clone());
+        // A Steam rule and a cache entry can use different spellings of one folder.
+        let identity = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let token = id_for(&identity);
+        if !self.seen.insert(identity) {
+            return;
+        }
         self.found.push(Candidate {
-            token: id_for(&path),
+            token,
             path,
             source,
             count,
@@ -301,40 +306,148 @@ impl Finder {
         }
     }
 }
+fn app_id(game: &Game) -> Option<u32> {
+    game.id.strip_prefix("steam")?.parse().ok()
+}
+
+/// Read Steam's metadata once per library scan, even for hundreds of games.
+pub struct Scan {
+    steam: Option<PathBuf>,
+    uid: Option<u64>,
+    info: HashMap<u32, steam_cache::Metadata>,
+}
+impl Scan {
+    pub fn new<'a>(games: impl IntoIterator<Item = &'a Game>, uid: Option<u64>) -> Self {
+        let ids: Vec<_> = games.into_iter().filter_map(app_id).collect();
+        let steam = if ids.is_empty() {
+            None
+        } else {
+            scan::steam_dir()
+        };
+        let info = steam
+            .as_ref()
+            .map(|root| steam_cache::metadata(root, ids))
+            .unwrap_or_default();
+        Self {
+            steam,
+            uid: uid.or_else(steam::active),
+            info,
+        }
+    }
+    fn candidates(&self, g: &Game) -> Vec<Candidate> {
+        let mut f = Finder::new(g);
+        // The publisher's Steam FAQ documents a local path independent of Cloud.
+        if g.id == "steam1366540" {
+            f.add(
+                "winmydocuments",
+                Path::new("Dyson Sphere Program/Save"),
+                "游戏官方存档路径",
+                true,
+            );
+        }
+        if let Some(app) = app_id(g)
+            && let Some(root) = &self.steam
+        {
+            if let Some(meta) = self.info.get(&app) {
+                f.rules(meta, self.uid)
+            }
+            if let Some(id) = self.uid {
+                f.remote(root, id, app)
+            }
+        }
+        if f.found.is_empty() {
+            f.guesses(g)
+        }
+        f.found.sort_by_key(|c| std::cmp::Reverse(c.modified));
+        f.found
+    }
+
+    /// Only count usable directories. Multiple save slots in one directory stay together.
+    pub fn resolve(&self, root: &Path, g: &mut Game) -> Vec<Candidate> {
+        let mut items = self.candidates(g);
+        items.retain(|item| vault::validate(root, &item.path).is_ok());
+        if g.save.as_os_str().is_empty() {
+            g.save_choices = items.len();
+            if let [only] = items.as_slice() {
+                g.save = only.path.clone();
+                g.save_auto = true;
+                g.save_choices = 0;
+            }
+        }
+        items
+    }
+}
 pub fn discover(g: &Game, uid: Option<u64>) -> Vec<Candidate> {
-    let mut f = Finder::new(g);
-    // The publisher's Steam FAQ documents a local path independent of Cloud.
-    if g.id == "steam1366540" {
-        f.add(
-            "winmydocuments",
-            Path::new("Dyson Sphere Program/Save"),
-            "游戏官方存档路径",
-            true,
-        );
-    }
-    if let Some(app) =
-        g.id.strip_prefix("steam")
-            .and_then(|s| s.parse::<u32>().ok())
-        && let Some(root) = scan::steam_dir()
-    {
-        let uid = uid.or_else(steam::active);
-        if let Some(meta) = steam_cache::metadata(&root, [app]).get(&app) {
-            f.rules(meta, uid)
-        }
-        if let Some(id) = uid {
-            f.remote(&root, id, app)
-        }
-    }
-    if f.found.is_empty() {
-        f.guesses(g)
-    }
-    f.found.sort_by_key(|c| std::cmp::Reverse(c.modified));
-    f.found
+    Scan::new([g], uid).candidates(g)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defaults_only_for_a_unique_save_directory() -> Result<()> {
+        let base =
+            std::env::temp_dir().join(format!("gv-select-{}-{}", std::process::id(), millis()));
+        let root = base.join("library");
+        fs::create_dir_all(&root)?;
+        let mut db = Library::default();
+        for id in ["none", "single", "multi", "manual", "hidden"] {
+            let dir = base.join(id);
+            fs::create_dir_all(&dir)?;
+            let mut g = Game::new(
+                id.to_owned(),
+                &format!("gv-fixture-{id}"),
+                "本地",
+                dir.clone(),
+            );
+            if id != "none" {
+                fs::create_dir(dir.join("Saves"))?;
+                for slot in ["a.sav", "b.sav"] {
+                    fs::write(dir.join("Saves").join(slot), slot)?;
+                }
+            }
+            if id == "multi" {
+                fs::create_dir(dir.join("SaveData"))?;
+                fs::write(dir.join("SaveData/other.sav"), "second")?;
+            }
+            if id == "manual" {
+                g.save = dir.join("custom");
+                fs::create_dir(&g.save)?;
+            }
+            g.hidden = id == "hidden";
+            db.games.push(g);
+        }
+        assert_eq!(db.scan_saves(&root), (1, 1));
+        assert_eq!(db.game("single")?.save, base.join("single/Saves"));
+        assert!(db.game("single")?.save_auto);
+        assert_eq!(db.game("multi")?.save_choices, 2);
+        for id in ["none", "multi", "hidden"] {
+            assert!(db.game(id)?.save.as_os_str().is_empty());
+        }
+        assert_eq!(db.game("manual")?.save, base.join("manual/custom"));
+        assert_eq!(db.scan_saves(&root), (0, 1));
+        let choice = base.join("multi/SaveData");
+        let options = discover(db.game("multi")?, None);
+        let option = options
+            .iter()
+            .find(|c| c.path == choice)
+            .context("missing second save folder")?;
+        db.apply(
+            &root,
+            &json!({"action":"adoptSave","id":"multi","token":option.token}),
+            None,
+        )?;
+        db.save(&root)?;
+        let mut reloaded = Library::load(&root)?;
+        assert_eq!(reloaded.scan_saves(&root), (0, 0));
+        assert_eq!(reloaded.game("multi")?.save, choice);
+        assert!(!reloaded.game("multi")?.save_auto);
+        assert!(reloaded.game("single")?.save_auto);
+        assert!(!root.join("backups").exists());
+        assert_eq!(fs::read(base.join("single/Saves/b.sav"))?, b"b.sav");
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
     #[test]
     fn installed_candidates() {
         let games = scan::discover();

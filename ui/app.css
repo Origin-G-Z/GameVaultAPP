@@ -1747,6 +1747,22 @@ main {
   font-size: 13px;
   user-select: text;
 }
+.autoPath {
+  flex: none;
+  white-space: nowrap;
+}
+nav button[data-waiting]::before {
+  content: attr(data-waiting);
+  position: absolute;
+  right: -5px;
+  top: 7px;
+  background: var(--accent);
+  color: #161719;
+  border-radius: 8px;
+  min-width: 15px;
+  padding: 0 3px;
+  font: 700 10px/15px "Segoe UI", sans-serif;
+}
 .path button {
   height: 30px;
   font-size: 12px;
