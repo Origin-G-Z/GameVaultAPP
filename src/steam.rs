@@ -179,9 +179,20 @@ pub fn fetch(
         titles: games,
     })
 }
+impl Game {
+    pub(super) fn reconcile_time(&mut self) {
+        if let Some(minutes) = self.steam_minutes {
+            let external = minutes.saturating_mul(60).saturating_sub(self.seconds);
+            self.steam_offset = self.steam_offset.max(external);
+        } else {
+            self.steam_offset = 0
+        }
+    }
+}
 fn detach(db: &mut Library) {
     for g in &mut db.games {
         g.steam_minutes = None;
+        g.steam_offset = 0;
         g.steam_last = 0;
         g.in_library = false;
     }
@@ -216,17 +227,24 @@ pub fn unlink(db: &mut Library, root: &Path) -> Result<()> {
 }
 pub fn merge(db: &mut Library, mut snapshot: Snapshot) -> String {
     let dir = scan::steam_dir();
-    detach(db);
+    if db.steam.id != snapshot.account.id {
+        detach(db);
+    }
     let mut count = 0;
     for g in &mut db.games {
         let Some(id) = g.id.strip_prefix("steam").and_then(|s| s.parse().ok()) else {
             continue;
         };
         let Some(title) = snapshot.titles.remove(&id) else {
+            g.steam_minutes = None;
+            g.steam_offset = 0;
+            g.steam_last = 0;
+            g.in_library = false;
             continue;
         };
         g.in_library = true;
         g.steam_minutes = title.minutes;
+        g.reconcile_time();
         g.steam_last = title.last;
         count += 1;
     }
@@ -236,6 +254,7 @@ pub fn merge(db: &mut Library, mut snapshot: Snapshot) -> String {
         }
         let mut g = Game::new(format!("steam{id}"), &title.name, "Steam", PathBuf::new());
         g.steam_minutes = title.minutes;
+        g.reconcile_time();
         g.steam_last = title.last;
         g.in_library = true;
         if let Some(d) = &dir {
@@ -255,6 +274,26 @@ pub fn merge(db: &mut Library, mut snapshot: Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn steam_total_does_not_double_count_local_time() {
+        let mut g = Game::new("steam999".into(), "test", "Steam", PathBuf::new());
+        g.seconds = 120;
+        g.steam_minutes = Some(100);
+        g.reconcile_time();
+        assert_eq!(g.seconds + g.steam_offset, 6000);
+        g.seconds += 60;
+        g.reconcile_time();
+        assert_eq!(g.seconds + g.steam_offset, 6060);
+        g.steam_minutes = Some(101);
+        g.reconcile_time();
+        assert_eq!(g.seconds + g.steam_offset, 6060);
+        g.steam_minutes = Some(105);
+        g.reconcile_time();
+        assert_eq!(g.seconds + g.steam_offset, 6300);
+        g.steam_minutes = None;
+        g.reconcile_time();
+        assert_eq!(g.seconds + g.steam_offset, 180);
+    }
     #[test]
     fn active_cache_read_only() -> Result<()> {
         let Some(id) = active() else {

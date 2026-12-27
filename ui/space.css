@@ -1,4 +1,5 @@
 /* The library surface and the top banner are independent image layers. */
+body:not(.withPaper) #wallpaper,body.mini #wallpaper{display:none}
 #wallpaper {
   position: fixed;
   inset: -32px;

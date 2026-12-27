@@ -42,6 +42,16 @@ fn handle(p: *mut c_void) -> Result<Handle> {
     ensure!(!p.is_null(), "建立 Steam 请求失败");
     Ok(Handle(p))
 }
+pub fn public_search(host: &str, path: &str) -> Result<Vec<u8>> {
+    ensure!(
+        matches!(
+            host,
+            "store.steampowered.com" | "so.gamersky.com" | "api.bilibili.com"
+        ),
+        "不支持的检索站点"
+    );
+    https(host, path, None, "")
+}
 fn https(host: &str, path: &str, key: Option<&str>, post: &str) -> Result<Vec<u8>> {
     let mut headers = "Content-Type: application/x-www-form-urlencoded\r\n".to_string();
     if let Some(token) = key {
@@ -55,13 +65,18 @@ fn https(host: &str, path: &str, key: Option<&str>, post: &str) -> Result<Vec<u8
     }
     unsafe {
         let session = handle(WinHttpOpen(
-            wide("GameVault/0.3").as_ptr(),
+            wide(concat!("GameVault/", env!("CARGO_PKG_VERSION"))).as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(),
             null(),
             0,
         ))?;
-        WinHttpSetTimeouts(session.0, 8000, 8000, 12000, 20000);
+        let search = key.is_none() && post.is_empty();
+        if search {
+            WinHttpSetTimeouts(session.0, 3000, 4000, 5000, 6500);
+        } else {
+            WinHttpSetTimeouts(session.0, 8000, 8000, 12000, 20000);
+        }
         let conn = handle(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
         let req = handle(WinHttpOpenRequest(
             conn.0,
@@ -125,7 +140,15 @@ fn https(host: &str, path: &str, key: Option<&str>, post: &str) -> Result<Vec<u8
                 break;
             }
             out.extend_from_slice(&buf[..n as usize]);
-            ensure!(out.len() < 32 * 1024 * 1024, "Steam 响应过大");
+            ensure!(
+                out.len()
+                    < if search {
+                        2 * 1024 * 1024
+                    } else {
+                        32 * 1024 * 1024
+                    },
+                "响应过大"
+            );
         }
         Ok(out)
     }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod appearance;
 mod desktop;
+mod guides;
 mod saves;
 mod scan;
 mod steam;
@@ -82,6 +83,8 @@ struct Game {
     seconds: u64,
     in_library: bool,
     steam_minutes: Option<u64>,
+    // Steam history not already covered by this machine's session counter.
+    steam_offset: u64,
     steam_last: u64,
     note: String,
     save: PathBuf,
@@ -162,6 +165,7 @@ struct Library {
     steam: steam::Account,
     player: String,
     track: bool,
+    auto_guides: bool,
     games: Vec<Game>,
     sessions: Vec<Session>,
     wall: PathBuf,
@@ -179,6 +183,7 @@ impl Default for Library {
             player: "玩家".into(),
             steam: steam::Account::default(),
             track: false,
+            auto_guides: true,
             games: vec![],
             sessions: vec![],
             wall: PathBuf::new(),
@@ -201,6 +206,9 @@ impl Library {
         let mut db: Self =
             serde_json::from_slice(&fs::read(p)?).context("游戏库数据损坏，已保留原文件")?;
         db.migrate_wall();
+        for g in &mut db.games {
+            g.reconcile_time();
+        }
         ensure!(
             db.games
                 .iter()
@@ -268,7 +276,12 @@ impl Library {
         match action {
             "#snapshot" => {
                 let snapshot: steam::Snapshot = serde_json::from_value(v["snapshot"].clone())?;
-                return Ok(steam::merge(self, snapshot));
+                let msg = steam::merge(self, snapshot);
+                return Ok(if v["silent"] == true {
+                    String::new()
+                } else {
+                    msg
+                });
             }
             "unlinkSteam" => {
                 steam::unlink(self, root)?;
@@ -350,6 +363,15 @@ impl Library {
                 g.exe = p;
                 self.games.insert(0, g);
             }
+            "autoGuides" => {
+                self.auto_guides = v["on"] == true;
+                return Ok(if self.auto_guides {
+                    "已开启自动搜索攻略"
+                } else {
+                    "已关闭自动搜索攻略"
+                }
+                .into());
+            }
             "tracking" => {
                 self.track = v["on"] == true;
                 for g in &mut self.games {
@@ -366,6 +388,8 @@ impl Library {
                 self.sessions.clear();
                 for g in &mut self.games {
                     g.seconds = 0;
+                    g.steam_offset = 0;
+                    g.reconcile_time();
                     g.running.clear()
                 }
             }
@@ -504,9 +528,18 @@ impl Library {
             } else {
                 paths.iter().find(|p| system::matches(g, p))
             };
+            // Attribute the interval since the previous positive observation,
+            // including the final interval when a game disappears.
+            if !g.running.is_empty()
+                && let Some(&index) = active.get(&g.id)
+                && elapsed < 10
+            {
+                self.sessions[index].seconds += elapsed;
+                g.seconds += elapsed;
+            }
             if let Some(p) = p {
                 let proc = p.file_name().unwrap().to_string_lossy().into_owned();
-                if g.running != proc || !active.contains_key(&g.id) {
+                if g.running.is_empty() || !active.contains_key(&g.id) {
                     g.last = now();
                     g.running = proc.clone();
                     active.insert(g.id.clone(), self.sessions.len());
@@ -516,9 +549,10 @@ impl Library {
                         seconds: 0,
                         process: proc,
                     });
-                } else if elapsed < 10 {
-                    self.sessions[active[&g.id]].seconds += elapsed;
-                    g.seconds += elapsed;
+                } else if g.running != proc {
+                    // Some titles hand off from a bootstrap process to the game.
+                    self.sessions[active[&g.id]].process = proc.clone();
+                    g.running = proc;
                 }
                 changed = true;
             } else if !g.running.is_empty() || active.contains_key(&g.id) {
@@ -532,6 +566,8 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    GameStarted(String, String, bool),
+    GuideResults(u64, String, Vec<guides::Guide>),
     Steam(u64, Result<steam::Snapshot, String>),
     Candidates(String, u64, String, String),
     Command(bool, Value),
@@ -598,6 +634,15 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                         }
                         db = next;
                         push = true;
+                        if action == "launch"
+                            && let Some(g) = db.games.iter().find(|g| g.id == v["id"])
+                        {
+                            let _ = proxy.send_event(EventMsg::GameStarted(
+                                g.id.clone(),
+                                g.name.clone(),
+                                db.auto_guides,
+                            ));
+                        }
                         let _ = proxy.send_event(EventMsg::Toast(mini, msg));
                     }
                     Err(e) => {
@@ -616,13 +661,24 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             _ => {}
         }
-        if last.elapsed() >= Duration::from_secs(2) {
+        if last.elapsed() >= Duration::from_secs(1) {
             let elapsed = last.elapsed().as_secs();
             last += Duration::from_secs(elapsed);
-            let running = active.len();
+            let previous = active.clone();
             if db.tick(elapsed, &mut active, system::processes) {
                 push = true;
-                if running != active.len() || flush.elapsed().as_secs() >= 20 {
+                if previous != active {
+                    for g in &db.games {
+                        if active.contains_key(&g.id) && !previous.contains_key(&g.id) {
+                            let _ = proxy.send_event(EventMsg::GameStarted(
+                                g.id.clone(),
+                                g.name.clone(),
+                                db.auto_guides,
+                            ));
+                        }
+                    }
+                }
+                if previous != active || flush.elapsed().as_secs() >= 15 {
                     if let Err(e) = db.save(&root) {
                         let _ = proxy.send_event(EventMsg::Toast(false, e.to_string()));
                     }
@@ -667,6 +723,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_process_is_detected_and_timed() -> Result<()> {
+        let mut db = Library::default();
+        let path = std::env::current_exe()?;
+        let mut game = Game::new(
+            "test".into(),
+            "测试进程",
+            "本地",
+            path.parent().unwrap().into(),
+        );
+        game.exe = path;
+        db.games.push(game);
+        db.track = true;
+        let mut active = HashMap::new();
+        assert!(db.tick(1, &mut active, system::processes));
+        assert!(db.tick(1, &mut active, system::processes));
+        assert!(db.tick(1, &mut active, Vec::new));
+        assert_eq!(db.sessions.len(), 1);
+        assert_eq!(db.games[0].seconds, 2);
+        assert_eq!(db.sessions[0].seconds, 2);
+        Ok(())
+    }
     #[test]
     fn local_launch_arguments() -> Result<()> {
         let mut g = Game::new("localtest".into(), "fixture", "本地", PathBuf::new());
@@ -724,7 +802,7 @@ mod tests {
         db.tick(2, &mut active, Vec::new);
         assert_eq!(db.sessions.len(), 1);
         assert_eq!(db.sessions[0].process, "actual.exe");
-        assert_eq!(db.games[0].seconds, 2);
+        assert_eq!(db.games[0].seconds, 4);
         assert!(db.games[0].running.is_empty());
         db.tick(2, &mut active, sample);
         assert_eq!(db.sessions.len(), 2);

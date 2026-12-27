@@ -855,6 +855,148 @@ kbd {
 .helper {
   padding: 0 20px;
 }
+.mini main {
+  position: relative;
+  isolation: isolate;
+  background: #191b1f;
+}
+.helperSelect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--accent);
+  margin: 15px 0;
+}
+.helperSelect select {
+  max-width: none;
+  flex: 1;
+  color: #fff;
+  height: 34px;
+  background: #101114;
+}
+.helperTabs {
+  display: flex;
+  gap: 10px;
+  border-bottom: 1px solid var(--edge);
+}
+.helperTabs button {
+  background: none;
+  color: var(--muted);
+  border-radius: 0;
+  padding: 0 10px;
+  height: 37px;
+}
+.helperTabs button.on,
+.helperTabs button:hover {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.helperTabs [data-do='helperGuides'].lit:after,
+header .hasGuide:after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+header .hasGuide {
+  position: relative;
+}
+header .hasGuide:after {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+}
+#toolPanel .subbar {
+  margin: 12px 0 8px;
+}
+#toolPanel .actions {
+  margin-top: 10px;
+}
+#toolPanel textarea {
+  height: clamp(104px, calc(100vh - 407px), 173px);
+}
+#toolPanel .shortcuts {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+#guidePanel .subbar {
+  margin: 12px 0;
+}
+#guidePanel .primary {
+  font-size: 13px;
+  height: 31px;
+}
+#guidePanel .primary:disabled {
+  filter: saturate(0);
+  cursor: default;
+}
+#guideBody {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.guideItem {
+  height: auto;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+  padding: 10px 13px;
+  background: #25272c;
+  border: 1px solid #ffffff0b;
+}
+.guideItem:hover {
+  border-color: var(--accent);
+  background: #303238;
+}
+.guideItem b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  margin-top: 4px;
+  font-weight: 500;
+  font-size: 13px;
+}
+.guideItem small {
+  font-size: 11px;
+  color: var(--accent);
+}
+.guideItem svg {
+  color: #a1a4ab;
+}
+.guideHint {
+  text-align: center;
+  padding: 44px 0;
+  color: var(--muted);
+}
+.guideHint p {
+  margin: 12px auto;
+  max-width: 220px;
+  font-size: 13px;
+}
+.syncRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.syncRow p,
+.timeHint {
+  font-size: 13px;
+}
+.timeHint {
+  margin-top: 8px;
+}
+.playSummary > div:first-child strong {
+  color: var(--accent);
+}
+.playSummary strong {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(16px, 1.5vw, 24px);
+}
 .helper .subbar {
   margin: 18px 0 10px;
 }
@@ -868,8 +1010,30 @@ kbd {
   resize: none;
   display: block;
 }
-.helper select {
-  max-width: 224px;
+.steamEntry {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 88px 145px 16px;
+  gap: 18px;
+  height: auto;
+  padding: 9px 18px;
+  text-align: left;
+  background: #ffffff08;
+  border: 1px solid #ffffff09;
+  margin: 6px 0;
+}
+.steamEntry:hover {
+  background: #ffffff12;
+  border-color: #ffffff30;
+}
+.steamEntry b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.steamEntry strong {
+  color: var(--accent);
+  text-align: right;
 }
 .shortcuts {
   border-top: 1px solid var(--edge);
@@ -1761,7 +1925,9 @@ nav button[data-waiting]::before {
   border-radius: 8px;
   min-width: 15px;
   padding: 0 3px;
-  font: 700 10px/15px "Segoe UI", sans-serif;
+  font:
+    700 10px/15px 'Segoe UI',
+    sans-serif;
 }
 .path button {
   height: 30px;

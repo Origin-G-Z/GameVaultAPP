@@ -59,7 +59,21 @@ let steamTask = '',
   knownFolders = []
 const cloudOnly = (g) => g.platform === 'Steam' && !g.dir
 const lastTime = (g) => Math.max(g.last, g.steam_last || 0)
-const playTime = (g) => (g.steam_minutes == null ? g.seconds : g.steam_minutes * 60)
+// Old Steam history contributes only the portion not already recorded locally.
+const playTime = (g) => Math.max((g.steam_minutes || 0) * 60, g.seconds + (g.steam_offset || 0))
+const playTotal = () => all().reduce((sum, g) => sum + playTime(g), 0)
+function totalLabel() {
+  const total = playTotal()
+  return total ? '累计 ' + dur(total) : db.track || db.steam.id ? '累计 0 分钟' : '计时未开启'
+}
+let backgroundSync = false,
+  syncTimer
+function refreshAfterExit() {
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => {
+    if (db.steam.id && !steamTask && !pending) syncSteam('sync', '', true)
+  }, 12000)
+}
 function launchAction(g, cls = '', text = '启动游戏') {
   if (cloudOnly(g)) return btn('install', 'down', '安装游戏', '在 Steam 中安装', cls, g.id)
   return btn('launch', 'play', launchId === g.id ? '启动中…' : text, '启动 ' + g.name, cls, g.id)
@@ -78,7 +92,7 @@ function steamPanel() {
   } else {
     const total = db.games.filter((g) => g.in_library).reduce((n, g) => n + (g.steam_minutes || 0), 0)
     body += `<div class="subbar"><b>${a.count} 款游戏 · Steam ${(total / 60).toFixed(1)} 小时</b><div class="space"></div>${btn('steamSync', 'scan', '立即同步', '', 'primary')}</div>
- <p>${a.web ? 'Steam Web API' : '本机缓存'} · ${a.synced ? '上次同步 ' + date(a.synced) : '尚无游戏记录'}<br>下次启动时自动同步。Steam 时长与本地计时分开保留。</p>
+ <p>${a.web ? 'Steam Web API' : '本机缓存'} · ${a.synced ? '上次同步 ' + date(a.synced) : '尚无游戏记录'}<br>在启动、检测到游戏退出及每 15 分钟自动同步。Steam 原始时长和本地记录分别保留。</p>
  <div class="actions">${btn('showSteam', '', '查看同步游戏')}${btn('unlink', '', '解除绑定', '', 'danger')}</div>
  <details ${!a.count || steamError ? 'open' : ''}><summary>${a.web ? '更换密钥' : '同步完整游戏库 · 可选'}</summary>
  <p>填写你自己的 Steam Web API Key，可获取该账号可见的已拥有游戏和时长。密钥验证通过后由 Windows 加密保存在本机，解除绑定时移除。</p>
@@ -92,14 +106,16 @@ function syncSteam(method, token = '', background = false) {
   if (steamTask) return
   steamTask = method
   steamError = ''
+  backgroundSync = background
   if (!background || modal === 'steam') steamPanel()
-  send('bindSteam', { method, token })
+  send('bindSteam', { method, token, silent: background })
 }
 window.steamDone = (msg) => {
   steamTask = ''
   steamError = msg
   if (modal === 'steam') steamPanel()
-  else if (msg) toast(msg)
+  else if (msg && !backgroundSync) toast(msg)
+  backgroundSync = false
 }
 function lookup() {
   if (!$('#suggestions') || !selected) return
@@ -240,6 +256,7 @@ function nav() {
  ${btn('steamPanel', 'steam', db?.steam?.id ? 'Steam' : '绑定 Steam', 'Steam 账号与同步', 'steamNav' + (db?.steam?.id ? ' connected' : ''))}${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
  <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', '退出')}`
   updateSaveNotice()
+  if (db) updateGuideView()
 }
 function needsChoice(g) {
   return !g.save && g.save_choices > 1
@@ -472,23 +489,57 @@ function historyPage() {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   start.setDate(start.getDate() - 6)
-  const history = db.sessions.filter((s) => !historyRange || s.start >= start.getTime() / 1000).reverse()
+  const history = db.sessions.filter((s) => historyRange !== 1 || s.start >= start.getTime() / 1000).reverse()
   const total = history.reduce((a, s) => a + s.seconds, 0)
+  const synced = all().filter((g) => g.in_library && g.steam_minutes != null)
+  const steamTotal = synced.reduce((a, g) => a + g.steam_minutes * 60, 0)
+  const combined = playTotal()
+  const overview =
+    historyRange === 1
+      ? ''
+      : `<div class="totals playSummary">
+  <div>${ico('clock', 20)}<div><small>累计游玩 · 去重后</small><strong>${dur(combined)}</strong></div></div>
+  <div>${ico('steam', 20)}<div><small>Steam 有时长数据 · ${synced.length} 款</small><strong>${db.steam.id ? dur(steamTotal) : '未绑定'}</strong></div></div>
+  <div>${ico('time', 20)}<div><small>本地记录 · ${history.length} 次</small><strong>${dur(total)}</strong></div></div></div>
+  <div class="syncRow"><div><b>Steam 游戏时长</b><p>${db.steam.id ? '上次同步　' + date(db.steam.synced) + '　·　' + (db.steam.web ? 'Steam Web API' : 'Steam 客户端缓存') : '绑定 Steam 后可同步历史游玩时长。'}</p></div><div class="space"></div>
+  ${btn(db.steam.id ? 'steamSync' : 'steamPanel', 'steam', db.steam.id ? '同步 Steam 时长' : '绑定 Steam')}</div>
+  <p class="timeHint">累计时长按游戏去重。Steam 提供的是各游戏的历史总时长，本地记录保留每次游玩的明细。</p>`
+  const tabs = `<div class="seg">${btn('range', '', '近 7 天', '', historyRange === 1 ? 'on' : '', 1)}${btn('range', '', '全部记录', '', !historyRange ? 'on' : '', 0)}${btn('range', 'steam', 'Steam 时长', '', historyRange === 2 ? 'on' : '', 2)}</div>`
+  const ranking = (limit) =>
+    synced
+      .sort((a, b) => b.steam_minutes - a.steam_minutes)
+      .slice(0, limit)
+      .map(
+        (g) => `
+  <button class="steamEntry" data-do="details" data-val="${g.id}">${art(g)}<b>${esc(g.name)}</b><small>${cloudOnly(g) ? '未安装' : '已安装'}</small><strong>${dur(g.steam_minutes * 60)}</strong>${ico('right', 15)}</button>`,
+      )
+      .join('')
+  if (historyRange === 2) {
+    page(
+      overview +
+        (synced.length
+          ? '<h4>按 Steam 总时长排序</h4>' + ranking(synced.length)
+          : empty('steam', '暂无 Steam 时长', '绑定并同步账号后，可在这里查看每款游戏的时长。')),
+      tabs,
+    )
+    return
+  }
   const ranks = new Map()
   for (const s of history) ranks.set(s.id, (ranks.get(s.id) || 0) + s.seconds)
   const top = [...ranks].sort((a, b) => b[1] - a[1])[0]
-  const info = history.length
-    ? `<div class="totals">${[
-        ['clock', '累计游玩', dur(total)],
-        ['time', '游玩次数', history.length + ' 次'],
-        ['lib', '游玩最多', game(top[0])?.name || '—'],
-      ]
-        .map(
-          ([k, label, value]) =>
-            `<div>${ico(k, 22)}<div><small>${label}</small><strong>${esc(value)}</strong></div></div>`,
-        )
-        .join('')}</div>`
-    : ''
+  const info =
+    historyRange && history.length
+      ? `<div class="totals">${[
+          ['clock', '累计游玩', dur(total)],
+          ['time', '游玩次数', history.length + ' 次'],
+          ['lib', '游玩最多', game(top[0])?.name || '—'],
+        ]
+          .map(
+            ([k, label, value]) =>
+              `<div>${ico(k, 22)}<div><small>${label}</small><strong>${esc(value)}</strong></div></div>`,
+          )
+          .join('')}</div>`
+      : ''
   let day = '',
     rows = ''
   for (const s of history) {
@@ -507,11 +558,11 @@ function historyPage() {
     rows += `<div class="line record">${g ? art(g) : '<span></span>'}<b>${esc(g?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${clip(when.getHours(), 2)}:${clip(when.getMinutes(), 2)} 开始</span><strong>${dur(s.seconds)}</strong></div>`
   }
   page(
-    `<div class="block privacy"><div>${ico('clock', 26)}<div><h3>${db.track ? '正在记录游戏时长' : '开启游玩计时'}</h3><p>授权后，仅在 GameVault 运行时比对程序路径。匹配的游戏进程名和游玩时间只保存在本机。</p></div></div>
+    `${overview}<div class="block privacy"><div>${ico('clock', 26)}<div><h3>${db.track ? '正在记录游戏时长' : '开启游玩计时'}</h3><p>授权后，仅在 GameVault 运行时比对程序路径。匹配的游戏进程名和游玩时间只保存在本机。</p></div></div>
  ${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启', '', db.track ? '' : 'primary')}</div>
- ${info}${rows || empty('time', '还没有游玩记录', historyRange ? '最近 7 天没有新的记录。' : db.track ? '启动游戏后，匹配的进程和时长会显示在这里。' : '授权后，实际游戏进程运行时才会开始计时。')}
- ${db.sessions.length ? '<div class="actions"><div class="space"></div>' + btn('clear', '', '清空全部记录', '', 'danger') + '</div>' : ''}`,
-    `<div class="seg">${btn('range', '', '近 7 天', '', historyRange ? 'on' : '', 1)}${btn('range', '', '全部记录', '', !historyRange ? 'on' : '', 0)}</div>`,
+ ${info}${rows || (!historyRange && synced.length ? '<div class="subbar"><b>Steam 游玩最多</b><div class="space"></div>' + btn('range', 'right', '查看全部', '', '', 2) + '</div>' + ranking(5) : empty('time', '还没有本地游玩记录', historyRange ? '最近 7 天没有新的本地记录。' : db.track ? '启动游戏后，匹配的进程和时长会显示在这里。' : '授权后，实际游戏进程运行时才会开始计时。'))}
+ ${db.sessions.length ? '<div class="actions"><div class="space"></div>' + btn('clear', '', '清空本地记录', '', 'danger') + '</div>' : ''}`,
+    tabs,
   )
 }
 function managerList() {
@@ -653,7 +704,7 @@ function details(id) {
        `<button data-do="${a}" data-val="${id}">${ico(k, 22)}<span>${t}<small>${l}</small></span>${ico('right', 15)}</button>`,
    )
    .join('')}</div>
- <div class="actions">${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}${g.banner || g.custom || g.cover ? btn('paper', 'brush', '用作壁纸', '', '', id) : ''}<div class="space"></div><small>Esc 返回</small></div>
+ <div class="actions">${btn('guideAssistant', 'search', '搜索攻略', '', '', id)}${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}${g.banner || g.custom || g.cover ? btn('paper', 'brush', '用作壁纸', '', '', id) : ''}<div class="space"></div><small>Esc 返回</small></div>
  </div>`,
     'wide',
   )
@@ -685,13 +736,15 @@ function settings() {
     `<div class="subbar"><b>装扮空间</b><div class="space"></div>${btn('profile', 'photos', '首页大图')}${btn('paper', 'brush', '游戏库壁纸')}</div>
     <div class="subbar"><b>Steam 游戏库</b><div class="space"></div>${btn('steamPanel', 'steam', db.steam.id ? '管理绑定' : '绑定 Steam')}</div><div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
  <p>开启后仅在 GameVault 运行期间比对本机进程路径，记录匹配的游戏进程名、开始时间和时长，可随时关闭和清空。</p>
+ <div class="subbar"><b>启动时联网搜索攻略</b><div class="space"></div>${btn('autoGuides', db.auto_guides ? 'close' : 'search', db.auto_guides ? '关闭自动搜索' : '开启自动搜索')}</div>
+ <p>按游戏名查询游民星空和哔哩哔哩，Steam 游戏可通过商店 AppID 获取中文名称。有结果时显示在随行助手里。</p>
  <div class="subbar"><b>随行助手</b><div class="space"></div><kbd>${window.hotkeyFailed ? '快捷键被占用' : 'Ctrl + Shift + G'}</kbd></div>
  <div class="subbar"><b>全屏手柄模式</b><div class="space"></div><kbd>F11</kbd></div>
  <p>支持 XInput 手柄。用方向键或左摇杆选游戏，A 启动，Y 收藏，B 返回。</p>
  <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
  <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
  ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.4.0　 PREVIEW</div>`,
+ <div class="version">GAMEVAULT　/　0.5.0　 PREVIEW</div>`,
   )
 }
 function confirmAction(what, val) {
@@ -711,21 +764,98 @@ function photo(index) {
     'lightbox',
   )
 }
-let pendingNote = null
+let pendingNote = null,
+  guideGame = '',
+  helperMode = 'tools',
+  searchingGuide = '',
+  helperMinutes = 25
+const guideMap = new Map()
+const defaultGame = () => all().find((g) => g.running)?.id || game(guideGame)?.id || recent()[0]?.id || ''
+function updateGuideView() {
+  const hits = guideMap.get(guideGame) || []
+  const indicator = $('[data-do="assistant"]')
+  if (indicator) {
+    indicator.classList.toggle('hasGuide', hits.length > 0)
+    indicator.title = hits.length
+      ? '随行助手 · 已找到 ' + hits.length + ' 条攻略'
+      : '随行助手 · Ctrl + Shift + G'
+  }
+  if (!mini || !$('#guideBody')) return
+  const selectedHits = guideMap.get(selected) || []
+  const title = $('[data-do="helperGuides"]')
+  title.textContent = selectedHits.length ? '游戏攻略 · ' + selectedHits.length : '游戏攻略'
+  title.classList.toggle('lit', !!selectedHits.length)
+  const search = $('[data-do="guideLookup"]')
+  search.disabled = !selected || searchingGuide === selected
+  search.textContent = selected && searchingGuide === selected ? '搜索中…' : '联网搜索'
+  const status = $('#guideBody')
+  status.innerHTML =
+    selectedHits
+      .map(
+        (r, index) =>
+          `<button class="guideItem" data-do="openGuide" data-val="${index}"><span><small>${esc(r.source)}</small><b>${esc(r.title)}</b></span>${ico('right', 15)}</button>`,
+      )
+      .join('') ||
+    `<div class="guideHint">${ico('search', 28)}<p>${selected ? '可手动搜索当前游戏的图文和视频攻略。' : '选择上方的游戏后可联网搜索攻略。'}</p></div>`
+}
+window.guideUpdate = (id, items, started) => {
+  if (!db) return
+  if (started) guideGame = id
+  guideMap.set(id, items)
+  if (!started && searchingGuide === id) searchingGuide = ''
+  if (mini && started && game(id) && !dirty && document.activeElement !== $('#memo') && selected !== id) {
+    selected = id
+    helper(true)
+  }
+  updateGuideView()
+}
+window.clearGuides = () => {
+  guideMap.clear()
+  searchingGuide = ''
+  updateGuideView()
+}
+window.lookupGame = (id) => {
+  if (!db || !game(id) || !mini) return
+  if (dirty && selected !== id) {
+    toast('请先保存正在编辑的笔记')
+    return
+  }
+  if (selected !== id) {
+    selected = id
+    helper(true)
+  }
+  helperTab('guides')
+  if (!guideMap.get(id)?.length) act('guideLookup')
+}
+function helperTab(value) {
+  helperMode = value
+  const reading = value === 'guides'
+  $('#toolPanel').hidden = reading
+  $('#guidePanel').hidden = !reading
+  $('[data-do="helperTools"]').classList.toggle('on', !reading)
+  $('[data-do="helperGuides"]').classList.toggle('on', reading)
+  updateGuideView()
+}
 function helper(force = false) {
+  if (!db) return
   if (!force && $('#memo')) {
     updateClock()
     return
   }
-  if (!game(selected) || game(selected)?.hidden) selected = all().find((g) => g.running)?.id || ''
-  let g = game(selected)
-  main.innerHTML = `<section class="helper"><div id="alarmBox"></div>
- <div class="subbar"><b>倒计时</b><div class="space"></div><strong id="remaining"></strong></div>
- <div class="actions"><input id="minutes" value="25" type="number" min="1" max="720">分钟<div class="space"></div>${btn('timer', 'clock', '开始', '', 'primary')}${btn('stop', '', '停止')}</div>
- <div class="subbar"><b>随手记</b><div class="space"></div>${picker(selected, '通用笔记')}</div>
+  if (selected && (!game(selected) || game(selected).hidden)) selected = ''
+  const g = game(selected)
+  main.innerHTML = `<section class="helper">
+ <div class="helperSelect">${ico('pad', 20)}${picker(selected, '通用笔记')}</div>
+ <div class="helperTabs">${btn('helperTools', '', '笔记与计时')}${btn('helperGuides', '', '游戏攻略')}</div>
+ <div id="toolPanel"><div class="subbar"><b>倒计时</b><div class="space"></div><strong id="remaining"></strong></div>
+ <div class="actions"><input id="minutes" aria-label="倒计时分钟数" value="${helperMinutes}" type="number" min="1" max="720">分钟<div class="space"></div>${btn('timer', 'clock', '开始', '', 'primary')}${btn('stop', '', '停止')}</div>
+ <div class="subbar"><b>随手记</b><div class="space"></div><small>Ctrl + S 保存</small></div>
  <textarea id="memo" maxlength="12000" placeholder="记下任务进度、坐标或下一步计划…">${esc(g ? g.note : db.global_note)}</textarea>
- <div class="actions"><small>Ctrl + Shift + G　隐藏</small><div class="space"></div>${btn('note', 'check', '保存笔记', '', 'primary')}</div>
- <div class="shortcuts">${g ? btn('open', 'folder', '游戏目录') + (g.album ? btn('albumFolder', 'photos', '截图目录') : '') + (g.backups.length ? btn('backupFolder', 'save', '备份位置') : '') : '选择游戏后可快捷打开游戏、截图和备份目录'}</div></section>`
+ <div class="actions"><small>${window.hotkeyFailed ? '快捷键已占用' : 'Ctrl + Shift + G　隐藏'}</small><div class="space"></div>${btn('note', 'check', '保存笔记', '', 'primary')}</div>
+ <div class="shortcuts">${g ? (g.dir ? btn('open', 'folder', '游戏目录') : '') + (g.album ? btn('albumFolder', 'folder', '截图目录') : '') + (g.backups.length ? btn('backupFolder', 'save', '备份位置') : '') : '选择游戏后可快捷打开游戏、截图和备份目录'}</div></div>
+ <div id="guidePanel" hidden><div class="subbar"><small>点击攻略在浏览器打开</small><div class="space"></div>${btn('guideLookup', '', '联网搜索', '', 'primary')}</div><div id="guideBody"></div></div>
+ </section>`
+  helperTab(helperMode)
   updateClock()
 }
 function updateClock() {
@@ -740,12 +870,13 @@ function updateClock() {
 }
 window.ring = () => {
   alarm = true
+  if ($('#toolPanel')) helperTab('tools')
   updateClock()
   toast('倒计时结束，休息一下吧')
 }
 window.wake = () => {
-  if (mini && !dirty) {
-    selected = all().find((g) => g.running)?.id || selected
+  if (mini && db && !dirty) {
+    selected = defaultGame() || selected
     helper(true)
   }
 }
@@ -827,6 +958,16 @@ window.pad = (b) => {
 let oldStructure = ''
 window.update = (state, failed) => {
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
+  if (
+    !mini &&
+    db?.track &&
+    state.track &&
+    state.steam.id &&
+    db.games.some(
+      (g) => g.running && g.platform === 'Steam' && !state.games.find((n) => n.id === g.id)?.running,
+    )
+  )
+    refreshAfterExit()
   db = state
   if (!mini) updateSaveNotice()
   if (!mini && steamChanged) {
@@ -835,6 +976,9 @@ window.update = (state, failed) => {
   }
   if (!mini && !startupSync) {
     startupSync = true
+    setInterval(() => {
+      if (db.steam.id && !steamTask && !pending && !modal) syncSteam('sync', '', true)
+    }, 900000)
     if (db.steam.id)
       setTimeout(() => {
         if (db.steam.id && !steamTask) syncSteam('sync', '', true)
@@ -844,6 +988,7 @@ window.update = (state, failed) => {
   document.documentElement.style.setProperty('--accent', db.accent)
   const structure = JSON.stringify([
     db.track,
+    db.auto_guides,
     db.steam,
     db.sessions.length,
     db.motion,
@@ -864,6 +1009,7 @@ window.update = (state, failed) => {
       g.in_library,
       g.dir,
       g.steam_minutes,
+      g.steam_offset,
       g.steam_last,
       g.save,
       g.save_auto,
@@ -888,10 +1034,10 @@ window.update = (state, failed) => {
   }
   if (!mini) photosImported()
   if (mini) {
-    helper(changed && !dirty)
+    helper(changed && !dirty && document.activeElement !== $('#memo'))
     return
   }
-  if (changed || (tab === 1 && !padMode) || !main.children.length) {
+  if (changed || (tab === 1 && historyRange !== 2 && !padMode) || !main.children.length) {
     closeMenu()
     const field = document.activeElement === $('#managerSearch') ? '#managerSearch' : '#query'
     const saveCursor =
@@ -909,8 +1055,10 @@ window.update = (state, failed) => {
     }
   } else if (tab === 0 && !padMode) {
     if (db.track) {
+      if (featureID && game(featureID)?.running && $('.hero .gameInfo'))
+        $('.hero .gameInfo').textContent = '正在运行　·　累计 ' + dur(playTime(game(featureID)))
       const n = $('.stats button:last-child')
-      if (n) n.innerHTML = ico('clock') + '累计 ' + dur(all().reduce((s, g) => s + g.seconds, 0))
+      if (n) n.innerHTML = ico('clock') + totalLabel()
       $$('.card.active small span').forEach(
         (e) => (e.textContent = '运行中 · ' + dur(game(e.closest('.card').dataset.id).seconds)),
       )
@@ -935,6 +1083,28 @@ function act(action, val, anchor) {
   const data = { id: val || selected }
   if (spaceAction(action, val)) return
   switch (action) {
+    case 'guideAssistant':
+      send('guideAssistant', { id: val })
+      break
+    case 'helperTools':
+      helperTab('tools')
+      break
+    case 'helperGuides':
+      helperTab('guides')
+      break
+    case 'guideLookup':
+      if (selected && searchingGuide !== selected) {
+        searchingGuide = selected
+        send('guideSearch', { id: selected })
+        updateGuideView()
+      }
+      break
+    case 'openGuide':
+      send('openGuide', { id: selected, index: Number(val) })
+      break
+    case 'autoGuides':
+      job(action, { on: !db.auto_guides })
+      break
     case 'steamPanel':
       steamError = ''
       steamPanel()
@@ -946,7 +1116,8 @@ function act(action, val, anchor) {
       syncSteam('browser')
       break
     case 'steamSync':
-      syncSteam('sync')
+      if (steamTask) steamPanel()
+      else syncSteam('sync')
       break
     case 'keySync': {
       const key = $('#steamKey').value.trim()
@@ -1024,6 +1195,7 @@ function act(action, val, anchor) {
     case 'range':
       historyRange = Number(val)
       historyPage()
+      main.scrollTop = 0
       break
     case 'more':
       cardMenu(val, anchor)
@@ -1256,6 +1428,7 @@ document.addEventListener('input', (e) => {
     linkedOnly = e.target.checked
     managerList()
   }
+  if (e.target.id === 'minutes') helperMinutes = Math.max(1, Math.min(720, Number(e.target.value) || 25))
   if (e.target.id === 'memo') dirty = true
 })
 document.addEventListener(

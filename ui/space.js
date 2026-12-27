@@ -112,20 +112,19 @@ function greeting(player = db.player) {
   const now = new Date(),
     h = now.getHours(),
     greet = h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
-  const gs = all(),
-    sec = gs.reduce((s, g) => s + g.seconds, 0)
+  const gs = all()
   return `<div class="kicker"><i></i>${now.getFullYear()}.${clip(now.getMonth() + 1, 2)}.${clip(now.getDate(), 2)}　${now.toLocaleDateString('zh-CN', { weekday: 'long' })}</div>
  <h1 title="${esc(player)}">${greet}，${esc(player)}<em>.</em></h1>
  <div class="stats">
  ${btn('filter', 'lib', gs.length + ' 款游戏', '查看全部游戏', '', 0)}
  ${btn('filter', 'star', gs.filter((g) => g.favorite).length + ' 已收藏', '查看收藏', '', 1)}
- ${btn('tab', 'clock', sec ? '累计 ' + dur(sec) : db.track ? '累计 0 分钟' : '计时未开启', '查看游玩记录', '', 1)}
+ ${btn('tab', 'clock', totalLabel(), '查看累计时长、Steam 同步与本地记录', '', 1)}
  </div><div id="resume">${resume()}</div>`
 }
 function featurePanel(g) {
   return `<div class="kicker">${btn('homeScene', 'left', '我的空间')} <span>/</span> ${esc(g.platform.toUpperCase())}</div>
  <h1 title="${esc(g.name)}">${esc(g.name)}</h1>
- <div class="gameInfo">${g.running ? '正在运行' : lastTime(g) ? '上次启动 · ' + relative(lastTime(g)) : '尚未启动'}　 ·　 ${g.steam_minutes != null ? 'Steam 时长' : '本地时长'} ${dur(playTime(g))}</div>
+ <div class="gameInfo">${g.running ? '正在运行' : lastTime(g) ? '上次启动 · ' + relative(lastTime(g)) : '尚未启动'}　 ·　 累计 ${dur(playTime(g))}</div>
  <div class="resume">${g.running ? btn('details', 'pad', '运行中', '', 'primary', g.id) : launchAction(g, 'primary')}
  ${btn('details', 'right', '游戏详情', '', 'glass', g.id)}
  ${btn('favorite', 'star', '', g.favorite ? '取消收藏' : '加入收藏', g.favorite ? 'glass yes' : 'glass', g.id)}

@@ -147,9 +147,12 @@ pub fn run() -> Result<()> {
     let mini = WindowBuilder::new()
         .with_title("GameVault  ·  随行助手")
         .with_window_icon(icon)
-        .with_position(LogicalPosition::new(size.width - 425., 60.))
+        .with_position(LogicalPosition::new(size.width - 441., 36.))
         .with_focused(false)
-        .with_inner_size(LogicalSize::new(396., 505.))
+        .with_inner_size(LogicalSize::new(
+            410.,
+            (size.height - 90.).clamp(430., 568.),
+        ))
         .with_resizable(false)
         .with_visible(false)
         .with_decorations(false)
@@ -213,6 +216,9 @@ pub fn run() -> Result<()> {
     let proxy = event_loop.create_proxy();
     let mut main_ready = false;
     let mut mini_ready = false;
+    let mut guide_cache = guides::Cache::default();
+    let mut guide_game = String::new();
+    let mut silent_sync = false;
     event_loop.run(move |event, _, control| {
         *control = ControlFlow::Wait;
         let _keep = &ctx;
@@ -251,6 +257,31 @@ pub fn run() -> Result<()> {
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
+                        "guideSearch"=>{
+                            let id=v["id"].as_str().unwrap_or_default();
+                            if let Some(g)=shared.lock().unwrap().games.iter().find(|g|g.id==id&&!g.hidden){
+                                guide_cache.request(g.id.clone(),g.name.clone(),true,&proxy);
+                            }
+                        }
+                        "openGuide"=>{
+                            let id=v["id"].as_str().unwrap_or_default();
+                            if let Some(n)=v["index"].as_u64()&&guide_cache.open(id,n as usize).is_err(){
+                                fire(small,"window.toast('无法打开攻略，请重新搜索')")
+                            }
+                        }
+                        "guideAssistant" if !small=>{
+                            let id=v["id"].as_str().unwrap_or_default();
+                            show(&mini,&mini_view,true);
+                            fire(true,&format!("window.lookupGame?.({})",json!(id)));
+                        }
+                        "autoGuides"=>{
+                            if v["on"]!=true{
+                                guide_cache.clear();
+                                fire(true,"window.clearGuides?.()");fire(false,"window.clearGuides?.()");
+                            }
+                            busy+=1;
+                            let _=sender.as_ref().unwrap().send((small,v,None));
+                        }
                         "importPictures" if !small => {
                             let Some(paths) = FileDialog::new()
                                 .set_title("导入首页大图或游戏库壁纸")
@@ -294,6 +325,7 @@ pub fn run() -> Result<()> {
                                 return;
                             }
                             let old = shared.lock().unwrap().steam.clone();
+                            silent_sync=v["silent"]==true;
                             let flag = Arc::new(AtomicBool::new(false));
                             steam_cancel = Some(flag.clone());
                             steam_serial += 1;
@@ -330,6 +362,9 @@ pub fn run() -> Result<()> {
                                     hotkey_failed
                                 ),
                             );
+                            if !guide_game.is_empty(){
+                                fire(small,&format!("window.guideUpdate({},{},true)",json!(guide_game),json!(guide_cache.get(&guide_game))));
+                            }
                             if !started && !small {
                                 started = true;
                                 busy += 1;
@@ -385,6 +420,18 @@ pub fn run() -> Result<()> {
                         }
                     }
                 }
+                EventMsg::GameStarted(id,name,automatic)=>{
+                    guide_game=id.clone();
+                    if automatic {guide_cache.request(id.clone(),name,false,&proxy);}
+                    let js=format!("window.guideUpdate?.({},{},true)",json!(id),json!(guide_cache.get(&id)));
+                    fire(true,&js);fire(false,&js);
+                }
+                EventMsg::GuideResults(serial,id,hits)=>{
+                    if guide_cache.finish(serial,id.clone(),hits){
+                        let js=format!("window.guideUpdate?.({},{},false)",json!(id),json!(guide_cache.get(&id)));
+                        fire(true,&js);fire(false,&js);
+                    }
+                }
                 EventMsg::Candidates(id, request, list, error) => {
                     busy = busy.saturating_sub(1);
                     fire(
@@ -406,7 +453,7 @@ pub fn run() -> Result<()> {
                             busy += 1;
                             let _ = sender.as_ref().unwrap().send((
                                 false,
-                                json!({"action":"#snapshot","snapshot":snapshot}),
+                                json!({"action":"#snapshot","snapshot":snapshot,"silent":silent_sync}),
                                 None,
                             ));
                             fire(false, "window.steamDone('')")
