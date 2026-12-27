@@ -260,6 +260,7 @@ function profile(pane = 'hero', gameId = '') {
   const active = pane === 'hero' ? look.slides[0] : look.background
   const source = active.startsWith('game:') ? 'games' : db.gallery[active] ? 'local' : 'art'
   studio = {
+    back: modal === 'settings',
     pane,
     source,
     look,
@@ -339,7 +340,7 @@ function drawStudio() {
  <small>${s.source === 'local' ? '导入只记录图片路径，移除不会删除原图。' : paper ? '点击图片即预览独立壁纸，可调节左侧滑块。' : '点图片预览并加入轮播，点左上角编号可移出。'}</small>`
  }</div>
  </div>
- <div class="actions studioFooter">${btn('resetSpace', '', '恢复本页默认')}<div class="space"></div>${!tab ? btn('review', 'max', '整页预览') + btn('backStudio', 'left', '返回编辑') : ''}${btn('dismiss', '', '取消')}${btn('saveProfile', 'check', '应用设置', '', 'primary')}</div>`,
+ <div class="actions studioFooter">${btn('resetSpace', '', '恢复本页默认')}<div class="space"></div>${!tab ? btn('review', 'max', '整页预览') + btn('backStudio', 'left', '返回编辑') : ''}${btn('backPanel', '', s.back ? '返回设置' : '取消')}${btn('saveProfile', 'check', '应用设置', '', 'primary')}</div>`,
     'studio',
   )
   $('.studio').scrollTop = 0
@@ -611,7 +612,8 @@ function finishStudio(msg) {
   if (savingLook) {
     savingLook = false
     if (msg && !msg.includes('失败')) {
-      if (modal === 'profile') hide()
+      if (modal === 'profile' && studio?.back) backPanel()
+      else if (modal === 'profile') hide()
       featureID = ''
       paused = false
       slideIndex = 0

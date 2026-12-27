@@ -19,6 +19,11 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             include_bytes!("../ui/index.html").to_vec(),
         )),
         "/app.css" => Some(("text/css", include_bytes!("../ui/app.css").to_vec())),
+        "/panels.css" => Some(("text/css", include_bytes!("../ui/panels.css").to_vec())),
+        "/panels.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/panels.js").to_vec(),
+        )),
         "/app.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/app.js").to_vec(),

@@ -1,6 +1,16 @@
-# GameVault 0.6.0 试用版
+# GameVault 0.6.1
 
-双击项目根目录的 `GameVault.exe` 即可启动。面向 Windows 10/11 x64，需要系统有 Microsoft Edge WebView2 Runtime 和 Visual C++ x64 运行库。本次只提供编译后的程序和源码，没有制作安装包。
+适用于 Windows 10/11 x64。发布版已静态链接 Visual C++ 运行库，需要 Microsoft Edge WebView2 Runtime。安装包和独立程序未签名。
+
+## 安装与升级
+
+- 退出先前运行的 GameVault 后，双击 `dist\GameVault-0.6.1-x64.msi`。安装位置为当前用户的 `%LOCALAPPDATA%\Programs\GameVault`，会创建桌面和开始菜单快捷方式。可以从 Windows 的「已安装的应用」卸载。
+- 无需安装也可直接运行项目根目录的 `GameVault.exe`。两种方式使用同一份本机游戏库，卸载程序保留个人设置、账号绑定和存档备份。要清除保存的 Steam 密钥，请在卸载前解除绑定。
+- 分享时只发送 MSI 或独立 EXE。安装包不包含个人游戏数据、用户图片、存档或 Steam 密钥。
+
+## 设置与弹窗
+
+设置按「常规设置」「Steam 账号」「快捷操作」「本地数据」分区。可用上下键切换左侧分类。进程计时和攻略搜索使用独立开关，修改后自动保存。从设置进入装扮后可以返回原页，从游戏详情进入启动设置后，可用取消按钮返回详情。收藏切换仅更新相关按钮、计数和列表，不重载首页大图。
 
 ## 随机推荐与页面动效
 
@@ -94,8 +104,17 @@ Rust 负责发现、启动、计时、备份、相册索引、手柄输入、外
 
 ```powershell
 cargo test --release --locked
-node --test tests/experience.test.cjs
+node --test tests/experience.test.cjs tests/favorites.test.cjs
 cargo build --release --locked
 ```
 
 本机项目专用工具链和缓存放在忽略版本管理的 `.tools` 中，未修改系统 PATH。编译输出在 `target\release\gamevault.exe`。
+
+构建 Windows 安装包需要 Windows SDK 的 `rc.exe` 和 64 位 Python 3.12 的 `msilib`。在项目根目录运行以下命令。打包脚本只读取指定的发布程序及其图标。
+
+```powershell
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+$env:CARGO_TARGET_DIR = "$PWD\target\static"
+cargo build --target x86_64-pc-windows-msvc --release --locked
+python packaging/build_msi.py
+```

@@ -78,30 +78,6 @@ function launchAction(g, cls = '', text = '启动游戏') {
   if (cloudOnly(g)) return btn('install', 'down', '安装游戏', '在 Steam 中安装', cls, g.id)
   return btn('launch', 'play', launchId === g.id ? '启动中…' : text, '启动 ' + g.name, cls, g.id)
 }
-function steamPanel() {
-  modal = 'steam'
-  const a = db.steam
-  let body = `<div class="steamHead">${ico('steam', 34)}<div><h3>${a.id ? esc(a.nickname || 'Steam 玩家') : '连接 Steam'}</h3><small>${a.id ? esc(a.id) + ' · ' + (a.verified ? '网页已验证' : '本机客户端') : '同步游戏库与 Steam 累计时长'}</small></div></div>`
-  if (steamTask) {
-    body += `<div class="subbar"><b>${steamTask === 'browser' ? '请在系统浏览器完成 Steam 登录' : '正在同步游戏库…'}</b><div class="space"></div>${btn('cancelSteam', '', '取消')}</div><p>可以关闭此面板，任务会在后台继续。</p>`
-  } else if (!a.id) {
-    body += `<div class="actions">${btn('bindClient', 'steam', '绑定已登录的客户端', '', 'primary')}${btn('openSteam', '', '打开 Steam')}</div>
- <p>读取本机当前 Steam 账号、缓存的游戏名称和时长，无需密钥。未玩过的游戏可能不在缓存中。</p>
- <div class="actions">${btn('bindBrowser', 'right', '通过 Steam 网页登录')}</div>
- <p>使用系统浏览器在 Steam 官网验证身份，不向 GameVault 提交账号密码。登录后会尝试匹配本机缓存。同步完整游戏库还需个人 Web API Key。</p>`
-  } else {
-    const total = db.games.filter((g) => g.in_library).reduce((n, g) => n + (g.steam_minutes || 0), 0)
-    body += `<div class="subbar"><b>${a.count} 款游戏 · Steam ${(total / 60).toFixed(1)} 小时</b><div class="space"></div>${btn('steamSync', 'scan', '立即同步', '', 'primary')}</div>
- <p>${a.web ? 'Steam Web API' : '本机缓存'} · ${a.synced ? '上次同步 ' + date(a.synced) : '尚无游戏记录'}<br>在启动、检测到游戏退出及每 15 分钟自动同步。Steam 原始时长和本地记录分别保留。</p>
- <div class="actions">${btn('showSteam', '', '查看同步游戏')}${btn('unlink', '', '解除绑定', '', 'danger')}</div>
- <details ${!a.count || steamError ? 'open' : ''}><summary>${a.web ? '更换密钥' : '同步完整游戏库 · 可选'}</summary>
- <p>填写你自己的 Steam Web API Key，可获取该账号可见的已拥有游戏和时长。密钥验证通过后由 Windows 加密保存在本机，解除绑定时移除。</p>
- <input type="password" id="steamKey" maxlength="32" autocomplete="off" spellcheck="false" placeholder="32 位 Steam Web API Key">
- <div class="actions">${btn('keySync', 'check', '验证并同步', '', 'primary')}${btn('steamKeyPage', '', 'Steam 密钥页面 ↗')}</div></details>`
-  }
-  if (steamError) body += '<p class="syncError">' + esc(steamError) + '</p>'
-  dialog('Steam 绑定', body, 'steamPanel')
-}
 function syncSteam(method, token = '', background = false) {
   if (steamTask) return
   steamTask = method
@@ -159,10 +135,13 @@ function adopt(token) {
   const candidate = knownFolders.find((c) => c.token === token)
   if (!candidate || candidatesFor !== selected) return
   if (game(selected).save) {
-    modal = 'confirm'
-    dialog(
+    askPanel(
       '更换存档目录',
-      `<p>将关联以下目录，保留原有备份和文件。</p><p>${esc(candidate.path)}</p><div class="actions"><div class="space"></div>${btn('dismiss', '', '取消')}${btn('applySave', 'check', '确认更换', '', 'primary', token)}</div>`,
+      '将关联下方目录，不移动原文件，已有备份会保留。',
+      'applySave',
+      '确认更换',
+      token,
+      `<div class="askMeta"><b>${esc(game(selected).name)}</b><code>${esc(candidate.path)}</code></div>`,
     )
   } else job('adoptSave', { id: selected, token })
 }
@@ -675,45 +654,6 @@ function step(by) {
     470,
   )
 }
-function edit() {
-  const g = game(selected)
-  modal = 'edit'
-  dialog(
-    '启动设置',
-    `<label>游戏名称<input id="name" maxlength="100" value="${esc(g.name)}"></label>
- <label>启动参数<input id="args" maxlength="2000" placeholder="例如 -windowed -novid" value="${esc(g.args)}"></label>
- <p>${g.platform === 'Steam' ? '通过 Steam 启动，部分游戏会忽略外部参数。' : esc(g.exe)}</p>
- <div class="subbar"><b>计时进程</b><div class="space"></div>${btn('watch', 'folder', '指定 EXE')}${g.watch ? btn('resetWatch', '', '重置') : ''}</div>
- <p>${esc(g.watch || (g.platform === '本地' ? '仅匹配启动文件' : '自动匹配安装目录中的游戏程序，排除常见启动器。'))}</p>
- <div class="actions">${btn('hide', '', '从库中隐藏', '', 'danger', g.id)}<div class="space"></div>${btn('saveEdit', 'check', '保存设置', '', 'primary')}</div>`,
-  )
-}
-function settings() {
-  modal = 'settings'
-  const hidden = db.games.filter((g) => g.hidden)
-  dialog(
-    '设置',
-    `<div class="subbar"><b>装扮空间</b><div class="space"></div>${btn('profile', 'photos', '首页大图')}${btn('paper', 'brush', '游戏库壁纸')}</div>
-    <div class="subbar"><b>Steam 游戏库</b><div class="space"></div>${btn('steamPanel', 'steam', db.steam.id ? '管理绑定' : '绑定 Steam')}</div><div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
- <p>开启后仅在 GameVault 运行期间比对本机进程路径，记录匹配的游戏进程名、开始时间和时长，可随时关闭和清空。</p>
- <div class="subbar"><b>启动时联网搜索攻略</b><div class="space"></div>${btn('autoGuides', db.auto_guides ? 'close' : 'search', db.auto_guides ? '关闭自动搜索' : '开启自动搜索')}</div>
- <p>按游戏名查询游民星空和哔哩哔哩，Steam 游戏可通过商店 AppID 获取中文名称。有结果时显示在随行助手里。</p>
- <div class="subbar"><b>随行助手</b><div class="space"></div><kbd>${window.hotkeyFailed ? '快捷键被占用' : 'Ctrl + Shift + G'}</kbd></div>
- <div class="subbar"><b>全屏手柄模式</b><div class="space"></div><kbd>F11</kbd></div>
- <p>支持 XInput 手柄。用方向键或左摇杆选游戏，A 启动，Y 收藏，B 返回。</p>
- <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
- <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
- ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.6.0　 PREVIEW</div>`,
-  )
-}
-function confirmAction(what, val) {
-  modal = 'confirm'
-  dialog(
-    what === 'restore' ? '恢复存档' : '清空游玩记录',
-    `<p>${what === 'restore' ? '请先退出游戏。恢复会先备份当前存档，再覆盖同名文件，保留其他文件。<br><br>目标目录　' + esc(game(selected).save) : '将清空本应用记录的全部游戏时长与历史。不会影响游戏平台上的记录。'}</p><div class="actions"><div class="space"></div>${btn('dismiss', '', '取消')}${btn(what === 'restore' ? 'doRestore' : 'clearHistory', 'check', '确认', '', 'primary', val)}</div>`,
-  )
-}
 function photo(index) {
   modal = 'photo'
   const g = game(selected)
@@ -917,6 +857,7 @@ window.pad = (b) => {
 }
 let oldStructure = ''
 window.update = (state, failed) => {
+  const favorites = changedFavorites(db, state)
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
   if (
     !mini &&
@@ -961,7 +902,6 @@ window.update = (state, failed) => {
       g.id,
       g.name,
       g.hidden,
-      g.favorite,
       g.last,
       g.running,
       g.custom,
@@ -998,6 +938,7 @@ window.update = (state, failed) => {
     helper(changed && !dirty && document.activeElement !== $('#memo'))
     return
   }
+  if (!changed) syncFavorites(favorites)
   if (changed || !main.children.length) {
     closeMenu()
     const field = document.activeElement === $('#managerSearch') ? '#managerSearch' : '#query'
@@ -1040,7 +981,7 @@ window.update = (state, failed) => {
     if (changed) details(selected)
     else if (game(selected)?.running) $('#detailTime').textContent = dur(game(selected).seconds)
   }
-  if (modal === 'settings' && changed) settings()
+  if (modal === 'settings' && changed) patchSettings()
   if (modal === 'steam' && steamChanged && steamTask === '') steamPanel()
 }
 let refreshAfter = ''
@@ -1103,10 +1044,15 @@ function act(action, val, anchor) {
       go(0)
       break
     case 'unlink':
-      modal = 'confirm'
-      dialog(
+      askPanel(
         '解除 Steam 绑定',
-        `<p>移除账号、已保存的密钥和同步时长。仅来自 Steam 的未安装游戏会从列表隐藏。本地游玩记录、存档和备份不受影响。</p><div class="actions"><div class="space"></div>${btn('steamPanel', '', '取消')}${btn('unlinkSteam', '', '解除绑定', '', 'danger')}</div>`,
+        '移除本机保存的密钥和同步时长。尚未安装的 Steam 游戏将从列表隐藏，本地记录、游戏文件和备份会保留。',
+        'unlinkSteam',
+        '解除绑定',
+        '',
+        '',
+        'steam',
+        true,
       )
       break
     case 'unlinkSteam':
@@ -1226,6 +1172,12 @@ function act(action, val, anchor) {
       break
     case 'tab':
       navigate(Number(val))
+      break
+    case 'backPanel':
+      backPanel()
+      break
+    case 'prefPage':
+      if (val !== preferenceSection) settings(val)
       break
     case 'settings':
       settings()
@@ -1441,8 +1393,17 @@ document.addEventListener('keydown', (e) => {
       }
       return
     }
+    if (e.target.closest('.prefMenu') && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      const buttons = Array.from(document.querySelectorAll('.prefMenu button'))
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      const b = buttons[(buttons.indexOf(e.target) + step + buttons.length) % buttons.length]
+      b.focus()
+      b.click()
+      return
+    }
     if (e.key === 'Tab') {
-      const buttons = $$('#layer button,#layer input,#layer select,#layer textarea').filter(
+      const buttons = $$('#layer button,#layer input,#layer select,#layer textarea,#layer summary').filter(
         (b) => !b.disabled && b.getClientRects().length > 0,
       )
       const i = buttons.indexOf(document.activeElement)
@@ -1456,7 +1417,7 @@ document.addEventListener('keydown', (e) => {
     }
     if (e.key === 'Escape') {
       if (studio?.full) endReview()
-      else dismissPanel()
+      else backPanel()
       return
     }
     if (modal === 'details' && ['ArrowRight', 'ArrowLeft'].includes(e.key))
