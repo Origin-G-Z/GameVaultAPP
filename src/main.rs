@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod appearance;
 mod desktop;
 mod saves;
 mod scan;
@@ -164,6 +165,8 @@ struct Library {
     games: Vec<Game>,
     sessions: Vec<Session>,
     wall: PathBuf,
+    appearance: appearance::Appearance,
+    gallery: appearance::Gallery,
     accent: String,
     motion: bool,
     scene: String,
@@ -179,6 +182,8 @@ impl Default for Library {
             games: vec![],
             sessions: vec![],
             wall: PathBuf::new(),
+            appearance: Default::default(),
+            gallery: Default::default(),
             accent: "#ffe52b".into(),
             motion: true,
             scene: "day".into(),
@@ -193,8 +198,9 @@ impl Library {
         if !p.exists() {
             return Ok(Self::default());
         }
-        let db: Self =
+        let mut db: Self =
             serde_json::from_slice(&fs::read(p)?).context("游戏库数据损坏，已保留原文件")?;
+        db.migrate_wall();
         ensure!(
             db.games
                 .iter()
@@ -364,6 +370,7 @@ impl Library {
                 }
             }
             "profile" => {
+                self.apply_appearance(v)?;
                 self.player = get("player").trim().chars().take(15).collect();
                 if self.player.is_empty() {
                     self.player = "玩家".into()
@@ -371,11 +378,14 @@ impl Library {
                 if ["#ffe52b", "#6affd5", "#ffa268", "#8fc6ff"].contains(&get("accent")) {
                     self.accent = get("accent").into()
                 }
+                ensure!(
+                    matches!(get("scene"), "day" | "night" | "dusk"),
+                    "未知场景光线"
+                );
                 self.scene = get("scene").into();
                 self.motion = v["motion"] == true;
             }
-            "wall" => self.wall = path()?,
-            "resetWall" => self.wall = PathBuf::new(),
+            "#gallery" => return self.import_pictures(serde_json::from_value(v["paths"].clone())?),
             "alarm" => self.alarm = v["end"].as_u64().unwrap_or_default(),
             "favorite" => {
                 let g = self.game(id)?;
@@ -637,7 +647,7 @@ fn pick(action: &str) -> Option<PathBuf> {
     let dialog = FileDialog::new();
     match action {
         "add" | "watch" => dialog.add_filter("游戏程序", &["exe"]).pick_file(),
-        "cover" | "wall" => dialog
+        "cover" => dialog
             .add_filter(
                 "图片",
                 &["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"],

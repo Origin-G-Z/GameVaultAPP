@@ -6,6 +6,8 @@ const main = $('#main'),
   header = $('#header'),
   mini = location.pathname === '/mini'
 const icons = {
+  dice: 'M5 3h14l2 2v14l-2 2H5l-2-2V5z M8 8h.4 M16 8h.4 M12 12h.4 M8 16h.4 M16 16h.4',
+  pause: 'M8 5v14 M16 5v14',
   more: 'M5 12h.4 M12 12h.4 M19 12h.4',
   up: 'M5 15l7-7 7 7',
   lib: 'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
@@ -197,6 +199,7 @@ function toast(msg) {
 window.toast = toast
 window.done = (msg) => {
   pending = false
+  finishStudio(msg)
   document.body.classList.remove('busy')
   if (msg?.includes('失败')) launchId = ''
   if (msg) toast(msg)
@@ -213,7 +216,6 @@ function job(action, extra = {}) {
   if (action === 'launch') {
     if (launchId === extra.id) return toast('已发送启动请求，请稍候')
     launchId = extra.id
-    recentIndex = 0
     clearTimeout(launchTimer)
     launchTimer = setTimeout(() => {
       launchId = ''
@@ -271,7 +273,6 @@ layout = saved('layout') === 1 ? 1 : 0
 sort = Math.min(2, Math.max(0, saved('sort')))
 let collapsed = !!saved('collapsed'),
   platform = '',
-  recentIndex = 0,
   managerQuery = '',
   linkedOnly = false,
   historyRange = 0,
@@ -310,35 +311,6 @@ function relative(t) {
     d.getDate() +
     ' 日'
   )
-}
-function resume() {
-  const gs = recent()
-  if (!gs.length) return ''
-  recentIndex = (recentIndex + gs.length) % gs.length
-  const g = gs[recentIndex]
-  return `<div class="resume">
- ${g.running ? btn('details', 'pad', '正在游玩', '', 'primary', g.id) : btn('launch', 'play', '继续游玩', '启动 ' + g.name, 'primary', g.id)}
- <button class="last" data-do="details" data-val="${g.id}" title="${esc(g.name)} · 查看详情">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? '运行中 · ' + dur(g.seconds) : '上次启动 · ' + relative(lastTime(g))}</small></span></button>
- ${gs.length > 1 ? btn('cycle', 'down', '', '切换最近游戏', 'cycle') : ''}</div>`
-}
-function hero() {
-  const now = new Date(),
-    h = now.getHours()
-  const greet = h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
-  const gs = all(),
-    sec = gs.reduce((s, g) => s + g.seconds, 0)
-  return `<section class="hero ${esc(db.scene)} ${db.motion ? 'moving' : ''}" ${collapsed ? 'hidden' : ''}>
- <div class="view" style="background-image:${db.wall ? 'url(/wall?v=' + revision + '),' : ''}url(/ridge)"></div><div class="shade"></div>
- <div class="dust">${Array.from({ length: 14 }, (_, i) => `<i style="--n:${i};left:${i * 7 + 2}%;top:${25 + ((i * 31) % 74)}%"></i>`).join('')}</div>
- <div class="intro"><div class="kicker"><i></i>${now.getFullYear()}.${clip(now.getMonth() + 1, 2)}.${clip(now.getDate(), 2)}　${now.toLocaleDateString('zh-CN', { weekday: 'long' })}</div>
- <h1 title="${esc(db.player)}">${greet}，${esc(db.player)}<em>.</em></h1>
- <div class="stats">
- ${btn('filter', 'lib', gs.length + ' 款游戏', '查看全部游戏', '', 0)}
- ${btn('filter', 'star', gs.filter((g) => g.favorite).length + ' 已收藏', '查看收藏', '', 1)}
- ${btn('tab', 'clock', sec ? '累计 ' + dur(sec) : db.track ? '累计 0 分钟' : '计时未开启', '查看游玩记录', '', 1)}
- </div>
- <div id="resume">${resume()}</div></div>
- <div class="sceneButtons">${btn('profile', 'brush', '装扮空间')}${btn('fold', 'up', '', '收起个人空间')}</div></section>`
 }
 function matches(g, term) {
   const name = [g.name, g.platform, g.dir.split(/[\\/]/).pop(), g.id.startsWith('steam') ? g.id.slice(5) : '']
@@ -414,13 +386,17 @@ function library() {
     `<section class="shelf"><div class="bar">
  ${compact}<h2>我的游戏 <small id="count"></small></h2>
  <div class="seg">${btn('filter', '', '全部', '', !filter ? 'on' : '', 0)}${btn('filter', 'star', '收藏', '', filter ? 'on' : '', 1)}</div>
+ ${btn('shuffle', 'dice', '随机推荐', '从当前列表随机推荐一款已安装游戏', 'tool dice')}
  <div class="space"></div>
  <div class="search">${ico('search', 17)}<input id="query" value="${esc(query)}" placeholder="搜索游戏" aria-label="搜索游戏" maxlength="90"><kbd id="queryHint">Ctrl F</kbd><button id="queryClear" data-do="clearSearch" aria-label="清除搜索">${ico('close', 15)}</button></div>
  ${btn('filters', 'sort', { synced: '已同步', installed: '已安装', cloud: '未安装' }[steamMode] || platform || ['最近启动', '名称排序', '游玩时长'][sort], '排序与平台筛选', platform || steamMode ? 'tool filters lit' : 'tool filters')}
+ ${btn('paper', 'brush', '', '游戏库壁纸', 'tool paint')}
  ${btn('layout', layout ? 'grid' : 'list', '', layout ? '网格视图' : '列表视图', 'tool')}
  <div class="divider"></div>${btn('scan', 'scan', '扫描', '重新扫描游戏', 'tool scan')}${btn('add', 'plus', '添加游戏', '', 'primary')}
  </div><div id="grid" class="${layout ? 'rows' : ''}"></div></section>`
   grid()
+  paintShowcase()
+  if (studio?.full) reviewHome()
   markScroll()
 }
 function markScroll() {
@@ -640,6 +616,8 @@ function dialog(title, body, cls = '') {
   ;(panel.querySelector('[data-do="' + oldFocus + '"]') || panel).focus({ preventScroll: true })
 }
 function hide() {
+  endReview()
+  if (modal === 'profile') studio = null
   modal = ''
   layer.hidden = true
   layer.innerHTML = ''
@@ -675,7 +653,7 @@ function details(id) {
        `<button data-do="${a}" data-val="${id}">${ico(k, 22)}<span>${t}<small>${l}</small></span>${ico('right', 15)}</button>`,
    )
    .join('')}</div>
- <div class="actions">${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}<div class="space"></div><small>Esc 返回</small></div>
+ <div class="actions">${btn('cover', 'photos', '更换封面')}${g.custom ? btn('resetCover', '', '还原封面') : ''}${g.banner || g.custom || g.cover ? btn('paper', 'brush', '用作壁纸', '', '', id) : ''}<div class="space"></div><small>Esc 返回</small></div>
  </div>`,
     'wide',
   )
@@ -699,29 +677,13 @@ function edit() {
  <div class="actions">${btn('hide', '', '从库中隐藏', '', 'danger', g.id)}<div class="space"></div>${btn('saveEdit', 'check', '保存设置', '', 'primary')}</div>`,
   )
 }
-function profile() {
-  modal = 'profile'
-  dialog(
-    '装扮空间',
-    `<div class="sample ${esc(db.scene)}"><div class="view" style="background-image:${db.wall ? 'url(/wall?v=' + revision + '),' : ''}url(/ridge)"></div></div>
- <div class="actions">${btn('wall', 'photos', '本地背景')}${btn('resetWall', '', '恢复默认')}<div class="space"></div><label class="inline"><input type="checkbox" id="motion" ${db.motion ? 'checked' : ''}>动态场景</label></div>
- <label>玩家昵称<input id="player" maxlength="15" value="${esc(db.player)}"></label>
- <label>场景光线<select id="scene">${[
-   ['day', '晴空'],
-   ['dusk', '暮色'],
-   ['night', '极夜'],
- ]
-   .map(([k, n]) => `<option value="${k}" ${db.scene === k ? 'selected' : ''}>${n}</option>`)
-   .join('')}</select></label>
- <div class="actions">${['#ffe52b', '#6affd5', '#ffa268', '#8fc6ff'].map((c) => `<input class="color" type="radio" name="accent" value="${c}" style="--c:${c}" ${db.accent === c ? 'checked' : ''}>`).join('')}<div class="space"></div>${btn('saveProfile', 'check', '应用', '', 'primary')}</div>`,
-  )
-}
 function settings() {
   modal = 'settings'
   const hidden = db.games.filter((g) => g.hidden)
   dialog(
     '设置',
-    `<div class="subbar"><b>Steam 游戏库</b><div class="space"></div>${btn('steamPanel', 'steam', db.steam.id ? '管理绑定' : '绑定 Steam')}</div><div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
+    `<div class="subbar"><b>装扮空间</b><div class="space"></div>${btn('profile', 'photos', '首页大图')}${btn('paper', 'brush', '游戏库壁纸')}</div>
+    <div class="subbar"><b>Steam 游戏库</b><div class="space"></div>${btn('steamPanel', 'steam', db.steam.id ? '管理绑定' : '绑定 Steam')}</div><div class="subbar"><b>进程与时长记录</b><div class="space"></div>${btn('tracking', db.track ? 'close' : 'clock', db.track ? '停止记录' : '授权并开启')}</div>
  <p>开启后仅在 GameVault 运行期间比对本机进程路径，记录匹配的游戏进程名、开始时间和时长，可随时关闭和清空。</p>
  <div class="subbar"><b>随行助手</b><div class="space"></div><kbd>${window.hotkeyFailed ? '快捷键被占用' : 'Ctrl + Shift + G'}</kbd></div>
  <div class="subbar"><b>全屏手柄模式</b><div class="space"></div><kbd>F11</kbd></div>
@@ -729,7 +691,7 @@ function settings() {
  <div class="subbar"><b>本地数据</b><div class="space"></div>${btn('root', 'folder', '打开数据目录')}</div>
  <p>自动扫描 Steam、Epic 和部分 WeGame 游戏。其他游戏可手动添加。关闭主窗口将退出程序。</p>
  ${hidden.length ? '<h3>已隐藏的游戏</h3>' + hidden.map((g) => `<div class="subbar"><b>${esc(g.name)}</b><div class="space"></div>${btn('hide', '', '恢复', '', '', g.id)}</div>`).join('') : ''}
- <div class="version">GAMEVAULT　/　0.3.1　 PREVIEW</div>`,
+ <div class="version">GAMEVAULT　/　0.4.0　 PREVIEW</div>`,
   )
 }
 function confirmAction(what, val) {
@@ -793,6 +755,7 @@ function render() {
     return
   }
   const top = main.scrollTop
+  if (tab !== 0 || padMode) paintLibrary()
   if (padMode) {
     bigScreen()
     return
@@ -886,7 +849,8 @@ window.update = (state, failed) => {
     db.motion,
     db.scene,
     db.player,
-    db.wall,
+    db.appearance,
+    db.gallery,
     db.games.map((g) => [
       g.id,
       g.name,
@@ -919,13 +883,10 @@ window.update = (state, failed) => {
       $('#name').value = name
       $('#args').value = args
     }
-    if (modal === 'profile') {
-      $('.sample .view').style.backgroundImage =
-        (db.wall ? 'url(/wall?v=' + revision + '),' : '') + 'url(/ridge)'
-    }
     if (!changed) render()
     refreshAfter = ''
   }
+  if (!mini) photosImported()
   if (mini) {
     helper(changed && !dirty)
     return
@@ -972,6 +933,7 @@ window.update = (state, failed) => {
 let refreshAfter = ''
 function act(action, val, anchor) {
   const data = { id: val || selected }
+  if (spaceAction(action, val)) return
   switch (action) {
     case 'steamPanel':
       steamError = ''
@@ -1045,11 +1007,11 @@ function act(action, val, anchor) {
             .map((g, i) =>
               btn(
                 'chooseRecent',
-                i === recentIndex ? 'check' : '',
+                g.id === (featureID || recent()[0]?.id) ? 'check' : '',
                 g.name,
                 g.name,
-                i === recentIndex ? 'lit' : '',
-                i,
+                g.id === (featureID || recent()[0]?.id) ? 'lit' : '',
+                g.id,
               ),
             )
             .join(''),
@@ -1057,9 +1019,7 @@ function act(action, val, anchor) {
       )
       break
     case 'chooseRecent':
-      recentIndex = Number(val)
-      $('#resume').innerHTML = resume()
-      $('#resume .cycle')?.focus({ preventScroll: true })
+      showFeatured(val)
       break
     case 'range':
       historyRange = Number(val)
@@ -1119,9 +1079,6 @@ function act(action, val, anchor) {
       break
     case 'tab':
       go(Number(val))
-      break
-    case 'profile':
-      profile()
       break
     case 'settings':
       settings()
@@ -1187,15 +1144,6 @@ function act(action, val, anchor) {
       job('edit', { id: selected, name: $('#name').value, args: $('#args').value })
       details(selected)
       break
-    case 'saveProfile':
-      job('profile', {
-        player: $('#player').value,
-        accent: $('input[name=accent]:checked').value,
-        motion: $('#motion').checked,
-        scene: $('#scene').value,
-      })
-      hide()
-      break
     case 'tracking':
       job(action, { on: !db.track })
       break
@@ -1223,8 +1171,6 @@ function act(action, val, anchor) {
     case 'album':
     case 'watch':
     case 'resetWatch':
-    case 'wall':
-    case 'resetWall':
       if (!pending) {
         refreshAfter = action
         job(action, { id: selected })
@@ -1273,7 +1219,7 @@ document.addEventListener('click', (e) => {
   if (b) act(b.dataset.do, b.dataset.val, b)
   else if (e.target.closest('.search')) e.target.closest('.search').querySelector('input').focus()
   else if (card) details(card.dataset.id)
-  else if (e.target === layer) hide()
+  else if (e.target === layer) studio?.full ? endReview() : hide()
 })
 document.addEventListener('mousedown', (e) => {
   if (e.button === 0 && e.target.closest('header') && !e.target.closest('button'))
@@ -1290,9 +1236,12 @@ document.addEventListener('change', (e) => {
     if (mini) helper(true)
     else manager()
   }
-  if (el.id === 'scene') $('.sample').className = 'sample ' + el.value
 })
 document.addEventListener('input', (e) => {
+  if (modal === 'profile') {
+    onStudioInput(e.target)
+    return
+  }
   if (e.target.id === 'query') {
     query = e.target.value
     grid()
@@ -1340,7 +1289,7 @@ document.addEventListener('keydown', (e) => {
   if (modal) {
     if (e.key === 'Tab') {
       const buttons = $$('#layer button,#layer input,#layer select,#layer textarea').filter(
-        (b) => !b.disabled,
+        (b) => !b.disabled && b.getClientRects().length > 0,
       )
       const i = buttons.indexOf(document.activeElement)
       if (e.shiftKey && i <= 0) {
@@ -1352,7 +1301,8 @@ document.addEventListener('keydown', (e) => {
       }
     }
     if (e.key === 'Escape') {
-      hide()
+      if (studio?.full) endReview()
+      else hide()
       return
     }
     if (modal === 'details' && ['ArrowRight', 'ArrowLeft'].includes(e.key))
@@ -1366,6 +1316,18 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     send('pad')
     return
+  }
+  if (!mini && !padMode && !modal && tab === 0 && !e.target.matches('input,select,textarea,button')) {
+    if (e.key === 'Escape' && featureID) {
+      act('homeScene')
+      return
+    }
+    if (!collapsed && !query && !e.target.closest('.card') && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      if (featureID) act('homeScene')
+      showSlide(slideIndex + (e.key === 'ArrowLeft' ? -1 : 1))
+      return
+    }
   }
   if (padMode) {
     const code = {
@@ -1460,5 +1422,6 @@ window.addEventListener('resize', () => {
   markScroll()
 })
 window.addEventListener('blur', () => closeMenu())
+if (!mini) setInterval(pulse, 1000)
 nav()
 send('ready')

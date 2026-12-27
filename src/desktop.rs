@@ -23,7 +23,14 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/app.js").to_vec(),
         )),
+        "/space.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/space.js").to_vec(),
+        )),
+        "/space.css" => Some(("text/css", include_bytes!("../ui/space.css").to_vec())),
         "/ridge" => Some(("image/png", include_bytes!("../assets/ridge.png").to_vec())),
+        "/aurora" => Some(("image/png", include_bytes!("../assets/aurora.png").to_vec())),
+        "/harbor" => Some(("image/png", include_bytes!("../assets/harbor.png").to_vec())),
         _ => {
             let mut parts = url.trim_start_matches('/').split('/');
             let category = parts.next().unwrap_or("");
@@ -32,7 +39,7 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
                 let db = shared.lock().unwrap();
                 let game = db.games.iter().find(|g| g.id == id);
                 match category {
-                    "wall" => Some(db.wall.clone()),
+                    "gallery" => db.gallery.get(id).cloned(),
                     "cover" => game.map(|g| g.art().to_owned()),
                     "banner" => game.map(|g| g.banner.clone()),
                     "shot" => game
@@ -244,6 +251,25 @@ pub fn run() -> Result<()> {
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
+                        "importPictures" if !small => {
+                            let Some(paths) = FileDialog::new()
+                                .set_title("导入首页大图或游戏库壁纸")
+                                .add_filter(
+                                    "图片",
+                                    &["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"],
+                                )
+                                .pick_files()
+                            else {
+                                fire(false, "window.done('')");
+                                return;
+                            };
+                            busy += 1;
+                            let _ = sender.as_ref().unwrap().send((
+                                false,
+                                json!({"action":"#gallery","paths":paths}),
+                                None,
+                            ));
+                        }
                         "findSaves" if !small => {
                             busy += 1;
                             let _ = sender.as_ref().unwrap().send((false, v, None));
@@ -344,7 +370,7 @@ pub fn run() -> Result<()> {
                         _ => {
                             let chosen = if matches!(
                                 action,
-                                "cover" | "wall" | "album" | "saveDir" | "add" | "watch"
+                                "cover" | "album" | "saveDir" | "add" | "watch"
                             ) {
                                 let Some(path) = pick(action) else {
                                     fire(small, "window.done('')");
