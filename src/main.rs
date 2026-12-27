@@ -498,6 +498,7 @@ impl Library {
                 let p = match get("kind") {
                     "root" => root.to_owned(),
                     "backup" => root.join("backups").join(&self.game(id)?.id),
+                    "save" => self.game(id)?.save.clone(),
                     "album" => self.game(id)?.album.clone(),
                     _ => self.game(id)?.dir.clone(),
                 };

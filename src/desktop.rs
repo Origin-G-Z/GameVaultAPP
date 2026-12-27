@@ -28,6 +28,11 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             include_bytes!("../ui/space.js").to_vec(),
         )),
         "/space.css" => Some(("text/css", include_bytes!("../ui/space.css").to_vec())),
+        "/experience.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/experience.js").to_vec(),
+        )),
+        "/experience.css" => Some(("text/css", include_bytes!("../ui/experience.css").to_vec())),
         "/ridge" => Some(("image/png", include_bytes!("../assets/ridge.png").to_vec())),
         "/aurora" => Some(("image/png", include_bytes!("../assets/aurora.png").to_vec())),
         "/harbor" => Some(("image/png", include_bytes!("../assets/harbor.png").to_vec())),

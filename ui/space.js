@@ -146,7 +146,12 @@ function paintShowcase(rebuild = true) {
   if (!g || g.hidden) featureID = ''
   section.classList.toggle('featured', !!featureID)
   const previous = section.contains(document.activeElement) ? document.activeElement.dataset.do : null
-  if (rebuild) $('.hero .intro').innerHTML = featureID ? featurePanel(g) : greeting()
+  if (rebuild) {
+    const intro = $('.hero .intro')
+    const changing = !!intro.children.length
+    intro.innerHTML = featureID ? featurePanel(g) : greeting()
+    if (changing) cascade(intro.children, 11, 15)
+  }
   setPhoto($('.hero .view'), key)
   const dots =
     items.length <= 6
@@ -196,13 +201,6 @@ function showFeatured(id) {
   featureID = g.id
   main.scrollTo({ top: 0, behavior: db.motion ? 'smooth' : 'instant' })
   paintShowcase()
-}
-function shuffleGame() {
-  const pool = games().filter((g) => !cloudOnly(g) && !g.running)
-  if (!pool.length) return toast('当前范围没有可推荐的已安装游戏')
-  const other = pool.filter((g) => g.id !== featureID)
-  const picks = other.length ? other : pool
-  showFeatured(picks[Math.floor(Math.random() * picks.length)].id)
 }
 function pulse() {
   if (
@@ -299,7 +297,7 @@ function drawStudio() {
    .map(([key, text]) => `<option value="${key}" ${s.scene === key ? 'selected' : ''}>${text}</option>`)
    .join('')}</select></label>
  <label>强调色<span class="swatches">${colorChoices.map((color, i) => `<input type="radio" class="color" name="accent" aria-label="${['柠檬黄', '薄荷绿', '琥珀橙', '冰川蓝'][i]}" style="--c:${color}" value="${color}" ${color === s.accent ? 'checked' : ''}>`).join('')}</span></label>
- <label class="inline"><input type="checkbox" id="motion" ${s.motion ? 'checked' : ''}>大图缓慢推近与飘尘</label>`
+ <label class="inline"><input type="checkbox" id="motion" ${s.motion ? 'checked' : ''}>页面动效、抽选动画和动态场景</label>`
     : paper
       ? `
  <div class="wallmode">${btn('paperMode', 'photos', '独立壁纸', '', !['none', 'follow'].includes(look.background) ? 'on' : '', 'fixed')}${btn('paperMode', 'time', '跟随首页', '', look.background === 'follow' ? 'on' : '', 'follow')}${btn('paperMode', '', '纯色', '', look.background === 'none' ? 'on' : '', 'none')}</div>
@@ -590,7 +588,7 @@ function spaceAction(action, val) {
       showFeatured(val)
       break
     case 'shuffle':
-      shuffleGame()
+      drawGame()
       break
     case 'shiftScene':
       showSlide(slideIndex + Number(val))
