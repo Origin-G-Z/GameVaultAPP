@@ -175,6 +175,8 @@ struct Library {
     motion: bool,
     scene: String,
     alarm: u64,
+    alarm_length: u64,
+    alarm_paused: u64,
     global_note: String,
 }
 impl Default for Library {
@@ -193,11 +195,41 @@ impl Default for Library {
             motion: true,
             scene: "day".into(),
             alarm: 0,
+            alarm_length: 0,
+            alarm_paused: 0,
             global_note: String::new(),
         }
     }
 }
 impl Library {
+    fn change_timer(&mut self, op: &str, seconds: u64, at: u64) -> Result<()> {
+        match op {
+            "start" => {
+                ensure!((60..=43200).contains(&seconds), "请输入 1 至 720 分钟");
+                self.alarm_length = seconds;
+                self.alarm_paused = 0;
+                self.alarm = at + seconds;
+            }
+            "pause" => {
+                ensure!(self.alarm > at, "倒计时已经结束");
+                self.alarm_paused = self.alarm - at;
+                self.alarm_length = self.alarm_length.max(self.alarm_paused);
+                self.alarm = 0;
+            }
+            "resume" => {
+                ensure!(self.alarm_paused > 0, "没有暂停的倒计时");
+                self.alarm = at + self.alarm_paused;
+                self.alarm_paused = 0;
+            }
+            "reset" => {
+                self.alarm = 0;
+                self.alarm_paused = 0;
+                self.alarm_length = 0;
+            }
+            _ => bail!("未知计时操作"),
+        }
+        Ok(())
+    }
     fn load(root: &Path) -> Result<Self> {
         let p = root.join("library.json");
         if !p.exists() {
@@ -410,7 +442,10 @@ impl Library {
                 self.motion = v["motion"] == true;
             }
             "#gallery" => return self.import_pictures(serde_json::from_value(v["paths"].clone())?),
-            "alarm" => self.alarm = v["end"].as_u64().unwrap_or_default(),
+            "alarm" => {
+                self.change_timer(get("op"), v["seconds"].as_u64().unwrap_or_default(), now())?;
+                return Ok(String::new());
+            }
             "favorite" => {
                 let g = self.game(id)?;
                 g.favorite = !g.favorite;
@@ -689,6 +724,8 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
         }
         if db.alarm > 0 && now() >= db.alarm {
             db.alarm = 0;
+            db.alarm_length = 0;
+            db.alarm_paused = 0;
             let _ = db.save(&root);
             push = true;
             let _ = proxy.send_event(EventMsg::Alarm);
@@ -724,6 +761,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timer_pause_survives_restart_and_resume_keeps_remainder() -> Result<()> {
+        let mut db = Library::default();
+        assert!(db.change_timer("start", 0, 100).is_err());
+        db.change_timer("start", 1500, 100)?;
+        db.change_timer("pause", 0, 142)?;
+        assert_eq!(db.alarm, 0);
+        assert_eq!(db.alarm_paused, 1458);
+        let mut db: Library = serde_json::from_slice(&serde_json::to_vec(&db)?)?;
+        db.change_timer("resume", 0, 2000)?;
+        assert_eq!(db.alarm, 3458);
+        assert_eq!(db.alarm_length, 1500);
+        assert_eq!(db.alarm_paused, 0);
+        db.change_timer("reset", 0, 2001)?;
+        assert_eq!((db.alarm, db.alarm_length, db.alarm_paused), (0, 0, 0));
+        assert!(db.change_timer("resume", 0, 2002).is_err());
+        Ok(())
+    }
     #[test]
     fn native_process_is_detected_and_timed() -> Result<()> {
         let mut db = Library::default();

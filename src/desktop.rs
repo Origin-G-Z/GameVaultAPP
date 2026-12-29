@@ -20,6 +20,11 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
         )),
         "/app.css" => Some(("text/css", include_bytes!("../ui/app.css").to_vec())),
         "/panels.css" => Some(("text/css", include_bytes!("../ui/panels.css").to_vec())),
+        "/assistant.css" => Some(("text/css", include_bytes!("../ui/assistant.css").to_vec())),
+        "/assistant.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/assistant.js").to_vec(),
+        )),
         "/panels.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/panels.js").to_vec(),
@@ -157,11 +162,11 @@ pub fn run() -> Result<()> {
     let mini = WindowBuilder::new()
         .with_title("GameVault  ·  随行助手")
         .with_window_icon(icon)
-        .with_position(LogicalPosition::new(size.width - 441., 36.))
+        .with_position(LogicalPosition::new(size.width - 456., 32.))
         .with_focused(false)
         .with_inner_size(LogicalSize::new(
-            410.,
-            (size.height - 90.).clamp(430., 568.),
+            424.,
+            (size.height - 90.).clamp(430., 628.),
         ))
         .with_resizable(false)
         .with_visible(false)

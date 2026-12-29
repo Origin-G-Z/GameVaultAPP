@@ -1,0 +1,881 @@
+/* The floating companion is its own surface: ink, a light field notebook and the user's accent. */
+body.mini {
+  --ink: #16191c;
+  --sheet: #e9eae6;
+  --quiet: #646a6d;
+  --gutter: 17px;
+  border: 1px solid #414548;
+  background: var(--ink);
+  isolation: isolate;
+}
+.mini header {
+  height: 49px;
+  padding: 0 10px 0 16px;
+  gap: 10px;
+  background: #131518;
+}
+.mini .brand {
+  gap: 9px;
+  margin: 0;
+}
+.mini .brand b {
+  font:
+    700 16px/1.3 'Microsoft YaHei UI',
+    sans-serif;
+  letter-spacing: 0.8px;
+  transform: none;
+}
+.mini .logo {
+  width: 23px;
+  height: 23px;
+}
+.fieldMark {
+  font: 10px Consolas;
+  letter-spacing: 1.3px;
+  color: #91959c;
+  border-left: 1px solid #fff3;
+  padding-left: 10px;
+  white-space: nowrap;
+}
+.mini #hideKey {
+  background: #ffffff0a;
+  border: 1px solid #ffffff1e;
+  color: #b1b6bd;
+  font:
+    11px/1.35 Consolas,
+    monospace;
+  padding: 3px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.mini header button {
+  height: 30px;
+  width: 30px;
+}
+.mini main {
+  position: relative;
+  isolation: isolate;
+  background: var(--ink);
+  overflow: hidden;
+}
+#fieldHome,
+#fieldPicker,
+#toolPanel,
+#guidePanel,
+.fieldLog {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#fieldHome,
+#fieldPicker {
+  height: 100%;
+}
+#switchGame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  gap: 6px;
+  text-align: left;
+  padding: 10px 113px 10px 19px;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  width: 100%;
+  height: clamp(92px, 18.5vh, 118px);
+  background: #26333e;
+  border-radius: 0;
+  color: white;
+}
+#switchGame:before,
+#switchGame:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+#switchGame:before {
+  background:
+    var(--scene) 64% 36% / cover,
+    url(/ridge) center/cover;
+  transition: transform 0.6s var(--glide);
+}
+#switchGame:after {
+  background:
+    linear-gradient(90deg, #0c1119f2, #101722b0 48%, #151c2633 88%),
+    linear-gradient(0deg, #070a1099, transparent 80%);
+}
+#switchGame:hover:before {
+  transform: scale(1.055);
+}
+#switchGame:focus-visible {
+  outline-offset: -3px;
+}
+#switchGame strong {
+  font:
+    750 20px/1.18 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  letter-spacing: -0.25px;
+  text-shadow: 0 2px 8px #0005;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fieldBadge,
+.changeLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.fieldBadge {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+.fieldBadge i {
+  width: 18px;
+  height: 8px;
+  transform: skew(-20deg);
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px);
+}
+.changeLabel {
+  color: #e7e9ec;
+  font-size: 12px;
+}
+.fieldSearch {
+  position: absolute;
+  right: 17px;
+  bottom: 15px;
+  width: 36px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #141618;
+  clip-path: polygon(0 0, 100% 0, 100% 73%, 78% 100%, 0 100%);
+  transition: translate 0.25s var(--glide);
+}
+#switchGame:hover .fieldSearch {
+  translate: 0 -3px;
+}
+.fieldTabs {
+  display: flex;
+  position: relative;
+  flex: none;
+  height: 45px;
+  background: #1c1f23;
+  border-bottom: 1px solid #ffffff12;
+}
+.fieldTabs button {
+  height: 100%;
+  flex: 1;
+  color: #acb2bc;
+  background: none;
+  position: relative;
+  transition: color 0.25s;
+  border-radius: 0;
+}
+.fieldTabs button[aria-pressed='true'],
+.fieldTabs button:hover {
+  color: var(--accent);
+}
+.fieldTabs button[aria-pressed='true'] {
+  background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 7%, transparent));
+  font-weight: 650;
+}
+.fieldTabs button + button:before {
+  content: '';
+  height: 14px;
+  border-left: 1px solid #ffffff20;
+  position: absolute;
+  left: 0;
+}
+.fieldTabs button svg {
+  width: 16px;
+}
+.fieldTabs > i {
+  pointer-events: none;
+  position: absolute;
+  bottom: 0;
+  width: 50%;
+  height: 3px;
+  background: var(--accent);
+  transform: skew(-25deg);
+  transition: translate 0.31s var(--glide);
+}
+.fieldTabs.reading > i {
+  translate: 100% 0;
+}
+.fieldTabs .hasResults:after {
+  content: attr(data-count);
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  font: 700 11px Consolas;
+  background: var(--accent);
+  color: #121518;
+  border-radius: 3px;
+}
+#toolPanel,
+#guidePanel {
+  flex: 1;
+}
+#toolPanel {
+  overflow: auto;
+}
+.chronometer {
+  position: relative;
+  flex: none;
+  padding: 13px 18px 15px;
+  background: radial-gradient(ellipse at 0 10%, #30394266, transparent 70%), #191c20;
+  isolation: isolate;
+}
+.chronometer:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(#ffffff1a 0.72px, transparent 0.9px) 0 0/6px 6px;
+  mask-image: linear-gradient(110deg, #000, transparent 82%);
+  pointer-events: none;
+  z-index: -1;
+}
+.chronoTop,
+.presetBar,
+.logHeading,
+.logActions,
+#fieldLinks,
+.guideTop,
+.guideTop span {
+  display: flex;
+  align-items: center;
+}
+.chronoTop {
+  gap: 9px;
+}
+.timerFace {
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  color: var(--accent);
+}
+.timerFace svg:first-child {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  transform: rotate(-90deg);
+}
+.timerFace .arc {
+  transition: stroke-dashoffset 0.42s linear;
+}
+.timerFace svg + svg {
+  width: 16px;
+}
+#chronoState {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 1px;
+  color: #bec4c9;
+}
+#remaining {
+  display: block;
+  font:
+    650 32px/1.04 Consolas,
+    monospace;
+  letter-spacing: -1.1px;
+  color: #f9fafb;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.chronometer:is([data-state='running'], [data-state='done']) #remaining {
+  color: var(--accent);
+}
+.chronoTop button {
+  height: 35px;
+  font-size: 13px;
+}
+.chronoTop .primary {
+  min-width: 83px;
+  clip-path: polygon(0 0, 100% 0, 100% 78%, calc(100% - 8px) 100%, 0 100%);
+  padding: 0 12px;
+  gap: 7px;
+  border-radius: 2px;
+}
+.clockReset {
+  width: 35px;
+  padding: 0;
+  background: #ffffff0a;
+  border: 1px solid #ffffff21;
+}
+.clockReset:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.presetBar {
+  gap: 7px;
+  margin-top: 10px;
+}
+.presetBar button,
+.minuteInput {
+  flex: 1;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #c9cdd2;
+  background: #ffffff08;
+  border: 1px solid #ffffff1c;
+  border-radius: 3px;
+  padding: 0 6px;
+}
+.presetBar button:hover:not(:disabled),
+.minuteInput:focus-within {
+  background: #fff1;
+  border-color: var(--accent);
+}
+.presetBar button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, #181c21);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  font-weight: 650;
+}
+.presetBar :disabled {
+  opacity: 0.63;
+  cursor: default;
+}
+.minuteInput {
+  flex: 1.15;
+  cursor: text;
+}
+.minuteInput input {
+  width: 32px;
+  background: none;
+  padding: 0;
+  border: none;
+  text-align: right;
+  font: 600 14px Consolas;
+  appearance: textfield;
+}
+.minuteInput input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.minuteInput input:placeholder-shown {
+  width: 46px;
+  text-align: center;
+}
+.minuteInput input::placeholder {
+  font:
+    12px 'Microsoft YaHei UI',
+    sans-serif;
+  color: #c9cdd2;
+}
+.minuteInput input:placeholder-shown + span {
+  display: none;
+}
+.minuteInput:has(input:not(:placeholder-shown)) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.minuteInput svg {
+  opacity: 0.7;
+}
+.fieldLog {
+  position: relative;
+  flex: 1;
+  min-height: 198px;
+  background: linear-gradient(115deg, #f7f8f5, var(--sheet));
+  color: var(--ink);
+  padding: 0 17px 13px;
+}
+.fieldLog:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 14px;
+  width: 61px;
+  height: 4px;
+  transform: skew(-24deg);
+  background: repeating-linear-gradient(90deg, #23272b 0 4px, transparent 4px 7px);
+}
+.logHeading {
+  height: 45px;
+  gap: 9px;
+  flex: none;
+}
+.logHeading b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  letter-spacing: 1px;
+}
+.logHeading b:before {
+  content: '';
+  width: 4px;
+  height: 14px;
+  background: #1a1c20;
+  transform: skew(-15deg);
+  box-shadow: 4px 0 var(--accent);
+}
+.markLines {
+  flex: 1;
+  height: 1px;
+  background: #14191c22;
+}
+#saveState {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #586368;
+}
+#saveState:not(:empty):before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: #438872;
+  border-radius: 50%;
+}
+#saveState.changed:before {
+  background: #c3841b;
+}
+.memoSurface {
+  border: 1px solid #17191c30;
+  border-radius: 3px;
+  background: #fff9;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.memoSurface:focus-within {
+  border-color: #444b52;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.memoSurface textarea {
+  font:
+    14px/25px 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  padding: 10px 12px 0;
+  flex: 1;
+  min-height: 56px;
+  width: 100%;
+  display: block;
+  resize: none;
+  color: #171a1e;
+  border: none;
+  border-radius: 0;
+  background: repeating-linear-gradient(transparent 0 24px, #1c232a12 24px 25px) 0 10px/100% 25px;
+  caret-color: #191c20;
+}
+.memoSurface textarea::placeholder {
+  color: #747b82;
+}
+.memoSurface > div {
+  display: flex;
+  justify-content: space-between;
+  font: 11px Consolas;
+  padding: 7px 11px;
+  color: #737a7f;
+}
+.memoSurface small {
+  font-size: 11px;
+  color: inherit;
+}
+.logActions {
+  margin-top: 11px;
+  gap: 6px;
+  justify-content: space-between;
+}
+.logActions .primary {
+  background: #181b20;
+  color: white;
+  font-size: 13px;
+  height: 35px;
+  padding: 0 14px;
+  gap: 6px;
+  clip-path: polygon(0 0, 100% 0, 100% 76%, 92% 100%, 0 100%);
+  border-radius: 2px;
+}
+.logActions .primary:hover {
+  background: #333941;
+}
+.logActions .primary svg {
+  width: 16px;
+  color: var(--accent);
+}
+#fieldLinks {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+#fieldLinks small {
+  color: var(--quiet);
+  font-size: 11px;
+}
+#fieldLinks button {
+  background: none;
+  padding: 0 5px;
+  font-size: 12px;
+  color: #414950;
+  height: 28px;
+  gap: 4px;
+}
+#fieldLinks svg {
+  width: 14px;
+}
+#fieldLinks button:hover {
+  background: #12141612;
+  color: #121416;
+}
+#fieldLinks button:focus-visible,
+.logActions button:focus-visible {
+  outline-color: #444;
+}
+#guidePanel {
+  background: linear-gradient(#22262d, #15171a);
+  padding-inline: 16px;
+}
+.guideTop {
+  flex: none;
+  justify-content: space-between;
+  gap: 8px;
+  height: 56px;
+}
+.guideTop span {
+  gap: 7px;
+  color: #b5b9c2;
+  font-size: 12px;
+}
+.guideTop button {
+  height: 30px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.guideTop button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+#guideBody {
+  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-bottom: 13px;
+}
+.fieldGuide {
+  flex: none;
+  white-space: normal;
+  justify-content: start;
+  text-align: left;
+  width: 100%;
+  height: auto;
+  min-height: 68px;
+  padding: 10px 12px;
+  background: #ffffff08;
+  color: #f6f7f8;
+  border: 1px solid #ffffff14;
+  gap: 12px;
+}
+.fieldGuide:hover {
+  background: #ffffff10;
+  border-color: var(--accent);
+}
+.fieldGuide b {
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 550;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.fieldGuide small {
+  display: block;
+  color: var(--accent);
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+.fieldGuide svg {
+  margin-left: auto;
+  color: #b2b8bd;
+}
+.guideIndex {
+  font: italic 700 17px Consolas;
+  color: #9da4aa;
+}
+.fieldHint {
+  text-align: center;
+  display: grid;
+  place-items: center;
+  padding: 45px 12px;
+  gap: 12px;
+}
+.fieldHint > svg {
+  color: var(--accent);
+}
+.fieldHint p {
+  font-size: 13px;
+}
+#fieldPicker {
+  padding: 0 14px;
+  isolation: isolate;
+  position: relative;
+  background: linear-gradient(160deg, #222830, #16181c 55%);
+}
+#fieldPicker:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 148px;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #101419ea, #1318207a),
+    url(/ridge) center 19% / cover;
+  mask-image: linear-gradient(black, transparent);
+  opacity: 0.65;
+}
+.pickerTitle,
+.fieldQuery,
+.fieldFilters,
+.pickerHelp {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+}
+.pickerTitle {
+  height: 51px;
+  font-size: 16px;
+}
+.pickerTitle button,
+.fieldQuery button {
+  width: 27px;
+  height: 27px;
+  background: none;
+  padding: 0;
+}
+.pickerTitle button:hover,
+.fieldQuery button:hover {
+  background: #fff2;
+}
+#matchCount {
+  font-size: 12px;
+  color: #ecedf0;
+}
+.fieldQuery {
+  background: #101215df;
+  border: 1px solid #ffffff44;
+  padding: 0 10px;
+  height: 41px;
+  border-radius: 3px;
+  color: #adb5ba;
+}
+.fieldQuery:focus-within {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fieldQuery input {
+  height: 100%;
+  padding: 0;
+  border: none;
+  flex: 1;
+  background: none;
+  color: #f6f8fa;
+  font-size: 14px;
+}
+.fieldQuery input::placeholder {
+  color: #939ca3;
+}
+.fieldFilters {
+  gap: 4px;
+  margin: 12px 0 10px;
+}
+.fieldFilters button {
+  height: 30px;
+  background: #ffffff0b;
+  color: #bec2cb;
+  font-size: 12px;
+  padding: 0 6px;
+  flex: 1;
+  border-radius: 3px;
+}
+.fieldFilters button:hover {
+  color: white;
+  background: #ffffff1a;
+}
+.fieldFilters button.on {
+  background: var(--accent);
+  color: #121518;
+  font-weight: 700;
+}
+#gameOptions {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  scroll-padding-block: 5px;
+  padding: 2px;
+}
+#gameOptions button[role='option'] {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  height: 58px;
+  background: transparent;
+  padding: 6px 12px;
+  gap: 12px;
+  border: 1px solid transparent;
+  position: relative;
+  margin-bottom: 3px;
+  overflow: hidden;
+}
+#gameOptions .art,
+.allNotes {
+  height: 44px;
+  width: 31px;
+  flex: none;
+  border-radius: 2px;
+}
+#gameOptions .fallback span {
+  font-size: 8px;
+  line-height: 1.13;
+}
+.allNotes {
+  display: grid;
+  place-content: center;
+  background: #ffffff0f;
+  color: var(--accent);
+}
+.optionText {
+  min-width: 0;
+  flex: 1;
+}
+.optionText b,
+.optionText small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.optionText b {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.optionText small {
+  font-size: 11px;
+}
+#gameOptions button[role='option']:hover {
+  background: #ffffff10;
+}
+#gameOptions button.highlight {
+  border-color: #ffffff35;
+  background: #ffffff13;
+}
+#gameOptions button[aria-selected='true'] {
+  color: var(--accent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 14%, #14171b), #ffffff04);
+}
+#gameOptions button[aria-selected='true']:before {
+  content: '';
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 3px;
+  background: var(--accent);
+}
+#gameOptions button[role='option'] > svg {
+  color: var(--accent);
+}
+.noMatch {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+  margin-top: 45px;
+  color: #c6cbd0;
+}
+.pickerHelp {
+  height: 40px;
+  border-top: 1px solid #fff1;
+  color: #acb4bc;
+  font-size: 12px;
+}
+.pickerHelp kbd {
+  font: 11px Consolas;
+  padding: 2px 5px;
+}
+.mini #toast {
+  font-size: 13px;
+  bottom: 61px;
+  box-shadow: 0 4px 17px #0003;
+  border-radius: 2px;
+  background: #171a1ef5;
+  padding: 9px 14px;
+}
+@media (max-height: 570px) {
+  .mini header {
+    height: 43px;
+  }
+  #switchGame {
+    height: 90px;
+    gap: 3px;
+    padding-block: 6px;
+  }
+  #switchGame strong {
+    font-size: 17px;
+  }
+  .fieldTabs {
+    height: 38px;
+  }
+  .chronometer {
+    padding-block: 8px;
+  }
+  .presetBar {
+    margin-top: 5px;
+  }
+  .fieldLog {
+    padding-bottom: 8px;
+  }
+  .logHeading {
+    height: 36px;
+  }
+  .logActions {
+    margin-top: 7px;
+  }
+}
+@media (max-height: 490px) {
+  #switchGame {
+    height: 72px;
+  }
+  #switchGame strong {
+    -webkit-line-clamp: 1;
+  }
+  .fieldLog {
+    min-height: 154px;
+  }
+  .timerFace {
+    width: 43px;
+    height: 43px;
+  }
+  #remaining {
+    font-size: 26px;
+  }
+}

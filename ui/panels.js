@@ -144,7 +144,7 @@ function settings(route = 'general') {
       '设置',
       `<div class="prefRail"><div class="prefBrand">${logo()}<b>设置</b></div>
    <div class="prefMenu" role="group" aria-label="设置分类">${preferenceSections.map(([key, k, name]) => btn('prefPage', k, name, '', '', key)).join('')}</div>
-   <div class="prefVersion">GAMEVAULT <span>V0.6.1</span></div></div>
+   <div class="prefVersion">GAMEVAULT <span>V0.7.0</span></div></div>
    <div class="prefPane"><div class="prefHeading"><h3></h3><small></small></div>
    <div class="prefScroll"></div></div>`,
       'prefShell',

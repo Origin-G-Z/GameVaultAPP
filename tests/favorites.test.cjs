@@ -39,7 +39,7 @@ function harness() {
     matchMedia: () => ({ matches: false }),
   })
   const exec = (s) => vm.runInContext(s, ctx)
-  for (const src of ['panels', 'experience', 'space', 'app'])
+  for (const src of ['assistant', 'panels', 'experience', 'space', 'app'])
     exec(fs.readFileSync(require.resolve('../ui/' + src + '.js'), 'utf8'))
   exec(
     'let renders=0,grids=0;render=()=>renders++;grid=()=>grids++;closeMenu=()=>{};slideIndex=1;nextSlide=12345',

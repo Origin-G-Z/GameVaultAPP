@@ -200,10 +200,7 @@ window.done = (msg) => {
   if (msg) toast(msg)
   if (refreshAfter && (!msg || msg.includes('失败'))) refreshAfter = ''
   if (msg && !msg.includes('失败') && modal === 'confirm') hide()
-  if (mini && pendingNote !== null) {
-    if (msg && !msg.includes('失败') && pendingNote === $('#memo')?.value) dirty = false
-    pendingNote = null
-  }
+  if (mini) finishNote(msg)
 }
 function job(action, extra = {}) {
   if (pending) return toast('上一项操作正在进行')
@@ -227,7 +224,7 @@ function job(action, extra = {}) {
 }
 function nav() {
   if (mini) {
-    header.innerHTML = `<div class="brand">${logo()}随行助手</div><div class="space"></div>${btn('close', 'close', '', '隐藏助手')}`
+    assistantHeader()
     return
   }
   header.innerHTML = `<div class="brand">${logo()}<b>GAME<span>VAULT</span></b></div>
@@ -483,11 +480,6 @@ function cardMenu(id, anchor, x, y) {
     y,
   )
 }
-function picker(id, blank = '') {
-  return `<select id="gamePicker">${blank ? `<option value="">${blank}</option>` : ''}${all()
-    .map((g) => `<option value="${g.id}" ${g.id === id ? 'selected' : ''}>${esc(g.name)}</option>`)
-    .join('')}</select>`
-}
 function page(body, actions = '') {
   main.innerHTML = `<section class="page dataPage"><div class="sideCode"><i></i>02 / PLAYTIME</div><div class="bar"><h2>${tabNames[tab]}</h2><div class="space"></div>${actions}</div>${body}</section>`
 }
@@ -664,122 +656,6 @@ function photo(index) {
     'lightbox',
   )
 }
-let pendingNote = null,
-  guideGame = '',
-  helperMode = 'tools',
-  searchingGuide = '',
-  helperMinutes = 25
-const guideMap = new Map()
-const defaultGame = () => all().find((g) => g.running)?.id || game(guideGame)?.id || recent()[0]?.id || ''
-function updateGuideView() {
-  const hits = guideMap.get(guideGame) || []
-  const indicator = $('[data-do="assistant"]')
-  if (indicator) {
-    indicator.classList.toggle('hasGuide', hits.length > 0)
-    indicator.title = hits.length
-      ? '随行助手 · 已找到 ' + hits.length + ' 条攻略'
-      : '随行助手 · Ctrl + Shift + G'
-  }
-  if (!mini || !$('#guideBody')) return
-  const selectedHits = guideMap.get(selected) || []
-  const title = $('[data-do="helperGuides"]')
-  title.textContent = selectedHits.length ? '游戏攻略 · ' + selectedHits.length : '游戏攻略'
-  title.classList.toggle('lit', !!selectedHits.length)
-  const search = $('[data-do="guideLookup"]')
-  search.disabled = !selected || searchingGuide === selected
-  search.textContent = selected && searchingGuide === selected ? '搜索中…' : '联网搜索'
-  const status = $('#guideBody')
-  status.innerHTML =
-    selectedHits
-      .map(
-        (r, index) =>
-          `<button class="guideItem" data-do="openGuide" data-val="${index}"><span><small>${esc(r.source)}</small><b>${esc(r.title)}</b></span>${ico('right', 15)}</button>`,
-      )
-      .join('') ||
-    `<div class="guideHint">${ico('search', 28)}<p>${selected ? '可手动搜索当前游戏的图文和视频攻略。' : '选择上方的游戏后可联网搜索攻略。'}</p></div>`
-}
-window.guideUpdate = (id, items, started) => {
-  if (!db) return
-  if (started) guideGame = id
-  guideMap.set(id, items)
-  if (!started && searchingGuide === id) searchingGuide = ''
-  if (mini && started && game(id) && !dirty && document.activeElement !== $('#memo') && selected !== id) {
-    selected = id
-    helper(true)
-  }
-  updateGuideView()
-}
-window.clearGuides = () => {
-  guideMap.clear()
-  searchingGuide = ''
-  updateGuideView()
-}
-window.lookupGame = (id) => {
-  if (!db || !game(id) || !mini) return
-  if (dirty && selected !== id) {
-    toast('请先保存正在编辑的笔记')
-    return
-  }
-  if (selected !== id) {
-    selected = id
-    helper(true)
-  }
-  helperTab('guides')
-  if (!guideMap.get(id)?.length) act('guideLookup')
-}
-function helperTab(value) {
-  helperMode = value
-  const reading = value === 'guides'
-  $('#toolPanel').hidden = reading
-  $('#guidePanel').hidden = !reading
-  $('[data-do="helperTools"]').classList.toggle('on', !reading)
-  $('[data-do="helperGuides"]').classList.toggle('on', reading)
-  updateGuideView()
-}
-function helper(force = false) {
-  if (!db) return
-  if (!force && $('#memo')) {
-    updateClock()
-    return
-  }
-  if (selected && (!game(selected) || game(selected).hidden)) selected = ''
-  const g = game(selected)
-  main.innerHTML = `<section class="helper">
- <div class="helperSelect">${ico('pad', 20)}${picker(selected, '通用笔记')}</div>
- <div class="helperTabs">${btn('helperTools', '', '笔记与计时')}${btn('helperGuides', '', '游戏攻略')}</div>
- <div id="toolPanel"><div class="subbar"><b>倒计时</b><div class="space"></div><strong id="remaining"></strong></div>
- <div class="actions"><input id="minutes" aria-label="倒计时分钟数" value="${helperMinutes}" type="number" min="1" max="720">分钟<div class="space"></div>${btn('timer', 'clock', '开始', '', 'primary')}${btn('stop', '', '停止')}</div>
- <div class="subbar"><b>随手记</b><div class="space"></div><small>Ctrl + S 保存</small></div>
- <textarea id="memo" maxlength="12000" placeholder="记下任务进度、坐标或下一步计划…">${esc(g ? g.note : db.global_note)}</textarea>
- <div class="actions"><small>${window.hotkeyFailed ? '快捷键已占用' : 'Ctrl + Shift + G　隐藏'}</small><div class="space"></div>${btn('note', 'check', '保存笔记', '', 'primary')}</div>
- <div class="shortcuts">${g ? (g.dir ? btn('open', 'folder', '游戏目录') : '') + (g.album ? btn('albumFolder', 'folder', '截图目录') : '') + (g.backups.length ? btn('backupFolder', 'save', '备份位置') : '') : '选择游戏后可快捷打开游戏、截图和备份目录'}</div></div>
- <div id="guidePanel" hidden><div class="subbar"><small>点击攻略在浏览器打开</small><div class="space"></div>${btn('guideLookup', '', '联网搜索', '', 'primary')}</div><div id="guideBody"></div></div>
- </section>`
-  helperTab(helperMode)
-  updateClock()
-}
-function updateClock() {
-  if (!mini || !db || !$('#remaining')) return
-  let n = Math.max(0, db.alarm - Math.floor(Date.now() / 1000))
-  $('#remaining').textContent = alarm
-    ? '时间到！'
-    : n
-      ? clip(Math.floor(n / 60), 2) + ':' + clip(n % 60, 2)
-      : '--:--'
-  $('#remaining').classList.toggle('lit', alarm)
-}
-window.ring = () => {
-  alarm = true
-  if ($('#toolPanel')) helperTab('tools')
-  updateClock()
-  toast('倒计时结束，休息一下吧')
-}
-window.wake = () => {
-  if (mini && db && !dirty) {
-    selected = defaultGame() || selected
-    helper(true)
-  }
-}
 function render() {
   if (mini) {
     helper()
@@ -935,7 +811,7 @@ window.update = (state, failed) => {
   }
   if (!mini) photosImported()
   if (mini) {
-    helper(changed && !dirty && document.activeElement !== $('#memo'))
+    helper(changed || favorites.length > 0)
     return
   }
   if (!changed) syncFavorites(favorites)
@@ -987,23 +863,11 @@ window.update = (state, failed) => {
 let refreshAfter = ''
 function act(action, val, anchor) {
   const data = { id: val || selected }
+  if (mini && assistantAction(action, val)) return
   if (drawAction(action) || spaceAction(action, val)) return
   switch (action) {
     case 'guideAssistant':
       send('guideAssistant', { id: val })
-      break
-    case 'helperTools':
-      helperTab('tools')
-      break
-    case 'helperGuides':
-      helperTab('guides')
-      break
-    case 'guideLookup':
-      if (selected && searchingGuide !== selected) {
-        searchingGuide = selected
-        send('guideSearch', { id: selected })
-        updateGuideView()
-      }
       break
     case 'openGuide':
       send('openGuide', { id: selected, index: Number(val) })
@@ -1278,20 +1142,6 @@ function act(action, val, anchor) {
     case 'next':
       photo(albumIndex + 1)
       break
-    case 'note':
-      if (!pending) {
-        pendingNote = $('#memo').value
-        job('note', { id: selected, text: pendingNote })
-      }
-      break
-    case 'timer':
-    case 'stop': {
-      const secs = Math.round(Number($('#minutes').value) * 60)
-      if (action === 'timer' && (!secs || secs < 60 || secs > 43200)) return toast('请输入 1 到 720 分钟')
-      alarm = false
-      job('alarm', { end: action === 'timer' ? Math.floor(Date.now() / 1000) + secs : 0 })
-      break
-    }
     case 'selectPad':
       if (focusIndex === Number(val)) job('launch', { id: games()[focusIndex].id })
       else {
@@ -1318,18 +1168,6 @@ document.addEventListener('mousedown', (e) => {
   if (e.button === 0 && e.target.closest('header') && !e.target.closest('button'))
     send(e.detail === 2 ? 'max' : 'drag')
 })
-document.addEventListener('change', (e) => {
-  const el = e.target
-  if (el.id === 'gamePicker') {
-    if (mini && dirty) {
-      send('note', { id: selected, text: $('#memo').value })
-      dirty = false
-    }
-    selected = el.value
-    if (mini) helper(true)
-    else manager()
-  }
-})
 document.addEventListener('input', (e) => {
   if (modal === 'profile') {
     onStudioInput(e.target)
@@ -1349,8 +1187,7 @@ document.addEventListener('input', (e) => {
     linkedOnly = e.target.checked
     managerList()
   }
-  if (e.target.id === 'minutes') helperMinutes = Math.max(1, Math.min(720, Number(e.target.value) || 25))
-  if (e.target.id === 'memo') dirty = true
+  if (mini) assistantInput(e.target)
 })
 document.addEventListener(
   'error',
@@ -1366,6 +1203,7 @@ document.addEventListener('contextmenu', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return
+  if (mini && handleHelperKey(e)) return
   if (!menu.hidden) {
     if (e.key === 'Escape') {
       e.preventDefault()

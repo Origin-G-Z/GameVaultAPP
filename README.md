@@ -1,10 +1,10 @@
-# GameVault 0.6.1
+# GameVault 0.7.0
 
 适用于 Windows 10/11 x64。发布版已静态链接 Visual C++ 运行库，需要 Microsoft Edge WebView2 Runtime。安装包和独立程序未签名。
 
 ## 安装与升级
 
-- 退出先前运行的 GameVault 后，双击 `dist\GameVault-0.6.1-x64.msi`。安装位置为当前用户的 `%LOCALAPPDATA%\Programs\GameVault`，会创建桌面和开始菜单快捷方式。可以从 Windows 的「已安装的应用」卸载。
+- 本次更新仅提供 0.7.0 独立 EXE。退出先前运行的 GameVault 后，双击根目录的 `GameVault.exe`。现有 `dist\GameVault-0.6.1-x64.msi` 为旧版本。
 - 无需安装也可直接运行项目根目录的 `GameVault.exe`。两种方式使用同一份本机游戏库，卸载程序保留个人设置、账号绑定和存档备份。要清除保存的 Steam 密钥，请在卸载前解除绑定。
 - 分享时只发送 MSI 或独立 EXE。安装包不包含个人游戏数据、用户图片、存档或 Steam 密钥。
 
@@ -25,6 +25,10 @@
 ## 随行助手和攻略
 
 按 `Ctrl + Shift + G` 呼出或隐藏随行助手。可切换「笔记与计时」与「游戏攻略」，在顶部选择游戏，也可从游戏详情点「搜索攻略」。
+
+- 点击游戏横幅或按 `Ctrl + F` 打开搜索。可以输入游戏名称、英文首字母缩写（如 CS2）、平台或 Steam ID，支持「全部」「最近 10」「已安装」「收藏」「有笔记」筛选。用上下键定位，回车切换，Esc 返回。
+- 选择「通用笔记」可记录不属于特定游戏的内容。按 `Ctrl + S` 保存。切换游戏前会先保存当前修改，保存失败时会保留草稿。
+- 倒计时提供 15、25、45 分钟预设，可自定义 1 到 720 分钟。支持暂停、继续和重置，暂停后的剩余时间会保留到下次打开应用。倒计时不随游戏切换而重置。
 
 默认在 GameVault 启动游戏后异步查询攻略。若授权本地进程计时，识别到从其他平台启动的游戏也会触发查询。结果显示在助手里，不会主动打开窗口或浏览器。没有匹配结果或网络失败时静默处理。相同游戏在十分钟内复用内存缓存，也可以手动点击「联网搜索」刷新。
 
@@ -104,7 +108,7 @@ Rust 负责发现、启动、计时、备份、相册索引、手柄输入、外
 
 ```powershell
 cargo test --release --locked
-node --test tests/experience.test.cjs tests/favorites.test.cjs
+node --test tests/experience.test.cjs tests/favorites.test.cjs tests/assistant.test.cjs
 cargo build --release --locked
 ```
 
