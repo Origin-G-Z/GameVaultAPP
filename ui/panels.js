@@ -71,6 +71,7 @@ function generalPane() {
  <h4 class="panelLabel">游戏与助手</h4>
  <div class="prefGroup">
  ${prefRow('clock', '进程与时长记录', '开启后仅在本机记录游戏进程名和游玩时长。', toggleOption('tracking', '进程与时长记录', db.track))}
+ ${prefRow('time', '关闭窗口后继续计时', '开启进程记录后，点 × 收到托盘。右键托盘图标可退出。', toggleOption('background', '后台计时', db.background))}
  ${prefRow('search', '启动时联网搜索攻略', '按游戏名查询游民星空和哔哩哔哩，在助手中查看。', toggleOption('autoGuides', '启动时联网搜索攻略', db.auto_guides))}
  </div>
  <div class="prefBottom">${ico('check', 15)} 开关更改后自动保存</div>`
@@ -101,7 +102,7 @@ function dataPane() {
  <div class="prefGroup">${prefRow('scan', '重新扫描', '识别本机已安装的游戏和存档目录，保留已有的关联设置。', btn('scan', 'scan', '扫描'))}</div>
  <h4 class="panelLabel">已隐藏的游戏 <small>${hidden.length}</small></h4>
  <div class="hiddenShelf">${hidden.map((g) => `<div>${art(g)}<b title="${esc(g.name)}">${esc(g.name)}</b>${btn('hide', 'time', '恢复', '', '', g.id)}</div>`).join('') || '<p>没有隐藏的游戏。在启动设置里隐藏的游戏可以在此恢复。</p>'}</div>
- <div class="prefBottom">关闭主窗口即退出 GameVault。</div>`
+ <div class="prefBottom">${db.track && db.background ? '关闭主窗口后仍会在托盘监测。退出程序后计时停止。' : '关闭主窗口即退出 GameVault。'}</div>`
 }
 function accountPane() {
   const a = db.steam,
@@ -144,7 +145,8 @@ function settings(route = 'general') {
       '设置',
       `<div class="prefRail"><div class="prefBrand">${logo()}<b>设置</b></div>
    <div class="prefMenu" role="group" aria-label="设置分类">${preferenceSections.map(([key, k, name]) => btn('prefPage', k, name, '', '', key)).join('')}</div>
-   <div class="prefVersion">GAMEVAULT <span>V0.7.0</span></div></div>
+   ${btn('quit', 'close', '退出 GameVault', '完全退出并停止后台计时', 'quitApp')}
+   <div class="prefVersion">GAMEVAULT <span>V0.7.1</span></div></div>
    <div class="prefPane"><div class="prefHeading"><h3></h3><small></small></div>
    <div class="prefScroll"></div></div>`,
       'prefShell',
@@ -180,7 +182,7 @@ function patchSettings() {
   if (!$('.prefShell')) return
   if (preferenceSection === 'general') {
     for (const b of $$('.prefSwitch')) {
-      const on = b.dataset.do === 'tracking' ? db.track : db.auto_guides
+      const on = { tracking: db.track, background: db.background, autoGuides: db.auto_guides }[b.dataset.do]
       b.setAttribute('aria-checked', String(on))
       b.title = (on ? '关闭' : '开启') + b.getAttribute('aria-label')
       b.querySelector('span').textContent = on ? '已开启' : '已关闭'

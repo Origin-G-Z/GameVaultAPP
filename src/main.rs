@@ -8,6 +8,7 @@ mod steam;
 mod steam_cache;
 mod steam_net;
 mod system;
+mod tray;
 mod vault;
 use anyhow::{Context, Result, bail, ensure};
 use rfd::FileDialog;
@@ -165,6 +166,7 @@ struct Library {
     steam: steam::Account,
     player: String,
     track: bool,
+    background: bool,
     auto_guides: bool,
     games: Vec<Game>,
     sessions: Vec<Session>,
@@ -185,6 +187,7 @@ impl Default for Library {
             player: "玩家".into(),
             steam: steam::Account::default(),
             track: false,
+            background: true,
             auto_guides: true,
             games: vec![],
             sessions: vec![],
@@ -202,6 +205,9 @@ impl Default for Library {
     }
 }
 impl Library {
+    fn background_enabled(&self) -> bool {
+        self.track && self.background
+    }
     fn change_timer(&mut self, op: &str, seconds: u64, at: u64) -> Result<()> {
         match op {
             "start" => {
@@ -416,6 +422,15 @@ impl Library {
                 }
                 .into());
             }
+            "background" => {
+                self.background = v["on"] == true;
+                return Ok(if self.background {
+                    "已开启关闭窗口后继续计时"
+                } else {
+                    "关闭主窗口将退出程序"
+                }
+                .into());
+            }
             "clearHistory" => {
                 self.sessions.clear();
                 for g in &mut self.games {
@@ -556,13 +571,13 @@ impl Library {
             active.clear();
             return false;
         }
-        let paths = processes();
+        let paths = system::ProcessIndex::new(processes());
         let mut changed = false;
         for g in &mut self.games {
-            let p = if g.hidden || (g.platform == "Steam" && g.dir.as_os_str().is_empty()) {
+            let p = if g.hidden {
                 None
             } else {
-                paths.iter().find(|p| system::matches(g, p))
+                paths.game_process(g)
             };
             // Attribute the interval since the previous positive observation,
             // including the final interval when a game disappears.
@@ -602,6 +617,7 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Tray(tray::Action),
     GameStarted(String, String, bool),
     GuideResults(u64, String, Vec<guides::Guide>),
     Steam(u64, Result<steam::Snapshot, String>),
@@ -761,6 +777,48 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_window_preserves_authorized_monitor_only() -> Result<()> {
+        let mut db: Library = serde_json::from_value(json!({"track":true}))?;
+        assert!(db.background_enabled());
+        db.apply(
+            Path::new("."),
+            &json!({"action":"background","on":false}),
+            None,
+        )?;
+        assert!(!db.background_enabled());
+        assert!(db.track);
+        db.background = true;
+        db.track = false;
+        assert!(!db.background_enabled());
+        Ok(())
+    }
+    #[test]
+    fn steam_child_handoff_is_one_session() {
+        let mut db = Library::default();
+        db.track = true;
+        db.games.push(Game::new(
+            "steam42".into(),
+            "Fixture",
+            "Steam",
+            r"d:/steam\steamapps\common\Example".into(),
+        ));
+        let mut active = HashMap::new();
+        let bootstrap = PathBuf::from(r"D:\Steam\steamapps\common\Example\Game.exe");
+        let child = PathBuf::from(
+            r"D:\Steam\steamapps\common\Example\Game\Binaries\Win64\Game-Win64-Shipping.exe",
+        );
+        db.tick(1, &mut active, || vec![bootstrap.clone()]);
+        db.tick(1, &mut active, || vec![bootstrap, child.clone()]);
+        assert_eq!(db.games[0].running, "Game-Win64-Shipping.exe");
+        db.tick(3, &mut active, || vec![child]);
+        db.tick(1, &mut active, || {
+            vec![r"D:\Steam\steamapps\common\Example\UnityCrashHandler64.exe".into()]
+        });
+        assert_eq!(db.sessions.len(), 1);
+        assert_eq!(db.sessions[0].seconds, 5);
+        assert!(active.is_empty());
+    }
     #[test]
     fn timer_pause_survives_restart_and_resume_keeps_remainder() -> Result<()> {
         let mut db = Library::default();

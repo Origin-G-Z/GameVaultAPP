@@ -757,9 +757,13 @@ button.yes svg {
   color: var(--accent);
 }
 .syncBlock > div {
+  min-width: 0;
   flex: 1;
   display: grid;
   gap: 3px;
+}
+.syncBlock small {
+  overflow-wrap: anywhere;
 }
 .syncBlock b {
   font-size: 14px;

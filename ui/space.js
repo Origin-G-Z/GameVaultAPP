@@ -98,7 +98,7 @@ function resume() {
     return `<div class="resume">${all().length ? btn('shuffle', 'dice', '随机推荐', '', 'primary') : btn('add', 'plus', '添加游戏', '', 'primary')}${btn('scan', 'scan', '扫描游戏', '', 'glass')}</div>`
   return `<div class="resume">
  ${g.running ? btn('details', 'pad', '正在游玩', '', 'primary', g.id) : launchAction(g, 'primary', '继续游玩')}
- <button class="last" data-do="feature" data-val="${g.id}" title="查看 ${esc(g.name)}">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? '运行中 · ' + dur(g.seconds) : '上次启动 · ' + relative(lastTime(g))}</small></span></button>
+ <button class="last" data-do="feature" data-val="${g.id}" title="查看 ${esc(g.name)}">${art(g)}<span><b>${esc(g.name)}</b><small>${g.running ? sessionLabel(g.id) : '上次启动 · ' + relative(lastTime(g))}</small></span></button>
  <div class="recents">${gs
    .slice(1)
    .map(

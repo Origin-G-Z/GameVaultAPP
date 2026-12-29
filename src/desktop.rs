@@ -4,6 +4,7 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
+    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use windows_sys::Win32::{Foundation::*, System::Threading::*};
@@ -129,10 +130,14 @@ pub fn run() -> Result<()> {
             wide(r"Local\GameVault.Desktop.v1").as_ptr(),
         );
         ensure!(!h.is_null(), "无法锁定游戏库");
-        ensure!(
-            GetLastError() != ERROR_ALREADY_EXISTS,
-            "GameVault 已在运行，请从任务栏切换"
-        );
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(h);
+            ensure!(
+                tray::activate_existing(),
+                "已有旧版 GameVault 在运行，请先从任务栏退出旧版再打开新版。"
+            );
+            return Ok(());
+        }
     }
     let root = data_dir()?;
     let shared = Arc::new(Mutex::new(Library::load(&root)?));
@@ -148,6 +153,7 @@ pub fn run() -> Result<()> {
     )
     .ok();
     let main = WindowBuilder::new()
+        .with_window_classname(tray::CLASS)
         .with_title("GameVault  ·  游戏库")
         .with_window_icon(icon.clone())
         .with_inner_size(LogicalSize::new(width, height))
@@ -234,6 +240,8 @@ pub fn run() -> Result<()> {
     let mut guide_cache = guides::Cache::default();
     let mut guide_game = String::new();
     let mut silent_sync = false;
+    let mut status_icon = tray::Tray::new(main.hwnd() as HWND, event_loop.create_proxy());
+    status_icon.refresh(&shared.lock().unwrap(), false);
     event_loop.run(move |event, _, control| {
         *control = ControlFlow::Wait;
         let _keep = &ctx;
@@ -250,6 +258,13 @@ pub fn run() -> Result<()> {
             }
         };
         let toggle = || show(&mini, &mini_view, !mini.is_visible());
+        let restore=||{
+            main.set_visible(true);
+            main.set_minimized(false);
+            main.set_focus();
+            let _=main_view.focus();
+        };
+        let mut closing_window=false;
         match event {
             Event::WindowEvent {
                 window_id,
@@ -259,7 +274,7 @@ pub fn run() -> Result<()> {
                 if window_id == mini.id() {
                     mini.set_visible(false)
                 } else {
-                    quitting = true
+                    closing_window = true
                 }
             }
             Event::WindowEvent {
@@ -403,9 +418,10 @@ pub fn run() -> Result<()> {
                             if small {
                                 w.set_visible(false)
                             } else {
-                                quitting = true
+                                closing_window = true
                             }
                         }
+                        "quit" if !small=>quitting=true,
                         "assistant" => toggle(),
                         "pad" => {
                             pad = !pad;
@@ -476,7 +492,24 @@ pub fn run() -> Result<()> {
                         Err(msg) => fire(false, &format!("window.steamDone({})", json!(msg))),
                     }
                 }
-                EventMsg::State(data) => broadcast(&data),
+                EventMsg::Tray(action)=>{
+                    let picked=if matches!(action,tray::Action::Menu){status_icon.menu()}else{Some(action)};
+                    match picked{
+                        Some(tray::Action::Restore)=>restore(),
+                        Some(tray::Action::Assistant)=>toggle(),
+                        Some(tray::Action::Quit)=>quitting=true,
+                        Some(tray::Action::ExplorerRestart)=>{
+                            let visible=status_icon.refresh(&shared.lock().unwrap(),true);
+                            if !visible&&!main.is_visible(){restore()}
+                        }
+                        _=>{}
+                    }
+                }
+                EventMsg::State(data) => {
+                    let available=status_icon.refresh(&shared.lock().unwrap(),false);
+                    if !available&&!main.is_visible()&&!quitting {restore()}
+                    broadcast(&data)
+                }
                 EventMsg::Toast(small, msg) => {
                     busy = busy.saturating_sub(1);
                     fire(small, &format!("window.done({})", json!(msg)))
@@ -498,8 +531,26 @@ pub fn run() -> Result<()> {
             },
             _ => {}
         }
+        if closing_window&&!quitting{
+            let db=shared.lock().unwrap();
+            let background=db.background_enabled();
+            let tray_ready=background&&status_icon.refresh(&db,true);
+            drop(db);
+            if !background{quitting=true}
+            else{
+                if pad{
+                    pad=false;
+                    pad_on.store(false,Ordering::Relaxed);
+                    main.set_fullscreen(None);
+                    fire(false,"window.controller(false)");
+                }
+                if tray_ready{main.set_visible(false)}
+                else{main.set_minimized(true)}
+            }
+        }
         if quitting {
             if busy == 0 {
+                status_icon.remove();
                 sender.take();
                 if let Some(h) = work.take() {
                     let _ = h.join();

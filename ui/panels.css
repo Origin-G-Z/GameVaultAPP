@@ -116,8 +116,27 @@
   border-radius: 2px;
   background: currentColor;
 }
+.prefRail .quitApp {
+  margin: auto 0 12px;
+  justify-content: flex-start;
+  padding: 0 12px;
+  color: #c1c4ca;
+  background: none;
+  font-size: 13px;
+}
+.prefRail .quitApp:hover {
+  color: #ffada7;
+  background: #f66a600f;
+}
+.prefPane .prefRow {
+  padding-block: 13px;
+}
+.prefPane .prefScene {
+  min-height: 120px;
+  padding-block: 14px;
+}
 .prefVersion {
-  margin: auto 14px 0;
+  margin: 0 14px;
   font:
     600 11px Consolas,
     monospace;

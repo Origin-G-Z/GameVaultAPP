@@ -38,22 +38,66 @@ fn helper(path: &Path) -> bool {
     .iter()
     .any(|s| file.contains(s))
 }
-pub fn matches(g: &Game, path: &Path) -> bool {
-    let norm = |p: &Path| {
-        PathBuf::from(
-            p.to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .to_lowercase()
-                .replace('/', "\\"),
-        )
-    };
-    if !g.watch.as_os_str().is_empty() {
-        return norm(path) == norm(&g.watch);
+fn normalized(path: &Path) -> PathBuf {
+    PathBuf::from(
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_start_matches(r"\\?\")
+            .to_lowercase(),
+    )
+}
+
+// Normalize each executable once per snapshot, not once per game/process pair.
+pub struct ProcessIndex {
+    exact: HashMap<PathBuf, PathBuf>,
+    by_dir: HashMap<PathBuf, PathBuf>,
+}
+impl ProcessIndex {
+    pub fn new(paths: Vec<PathBuf>) -> Self {
+        let mut exact = HashMap::new();
+        let mut by_dir = HashMap::<PathBuf, PathBuf>::new();
+        for path in paths {
+            let key = normalized(&path);
+            if !helper(&key) {
+                for dir in key.ancestors().skip(1) {
+                    let better = |p: &Path| {
+                        p.file_name().is_some_and(|f| {
+                            f.to_string_lossy()
+                                .to_ascii_lowercase()
+                                .ends_with("-shipping.exe")
+                        })
+                    };
+                    if let Some(old) = by_dir.get_mut(dir) {
+                        if better(&path) && !better(old) {
+                            *old = path.clone()
+                        }
+                    } else {
+                        by_dir.insert(dir.to_owned(), path.clone());
+                    }
+                }
+            }
+            exact.insert(key, path);
+        }
+        Self { exact, by_dir }
     }
-    if g.platform == "本地" {
-        return norm(path) == norm(&g.exe);
+    pub fn game_process(&self, g: &Game) -> Option<&PathBuf> {
+        if !g.watch.as_os_str().is_empty() {
+            return self.exact.get(&normalized(&g.watch));
+        }
+        if g.platform == "本地" {
+            return self.exact.get(&normalized(&g.exe));
+        }
+        if g.dir.as_os_str().is_empty() {
+            return None;
+        }
+        self.by_dir.get(&normalized(&g.dir))
     }
-    !helper(path) && !g.dir.as_os_str().is_empty() && norm(path).starts_with(norm(&g.dir))
+}
+#[cfg(test)]
+fn matches(g: &Game, path: &Path) -> bool {
+    ProcessIndex::new(vec![path.into()])
+        .game_process(g)
+        .is_some()
 }
 pub fn processes() -> Vec<PathBuf> {
     unsafe {

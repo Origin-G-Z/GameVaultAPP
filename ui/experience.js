@@ -531,10 +531,23 @@ function historyPage(live = false) {
  <div class="kicker"><i></i>${headline}</div><div class="bigNumber" title="${dur(value)}">${metricTime(value)}</div>
  <div class="statPair">${pair.map(([label, num]) => `<div class="dataCell"><small>${label}</small><b>${num}</b></div>`).join('')}</div></div>
  ${week ? weekBars(history) : breakdown(value, leader, best, headline)}</div>`
+  const liveGames = all().filter((g) => g.running)
+  const monitorState = !db.track
+    ? '本地计时未开启'
+    : liveGames.length
+      ? '正在计时 · ' + liveGames.length + ' 款游戏'
+      : '监测已开启 · 等待游戏'
+  const monitorDetail = !db.track
+    ? '授权后在运行期间比对程序路径，仅在本机保存进程名与时间'
+    : liveGames.length
+      ? liveGames.map((g) => g.name + ' / ' + g.running).join(' · ')
+      : db.background
+        ? '关闭主窗口后在系统托盘继续监测'
+        : '关闭主窗口后将停止监测'
   const info = `<div class="activityCard"><div class="syncBlock">
  ${ico('steam', 24)}<div><b>Steam 游戏时长</b><small>${db.steam.id ? '上次同步　' + date(db.steam.synced) : '绑定后可同步游戏时长'}</small></div>
  ${btn(db.steam.id ? 'steamSync' : 'steamPanel', 'scan', db.steam.id ? '同步时长' : '绑定 Steam')}</div>
- <div class="syncBlock">${ico('clock', 24)}<div><b>${db.track ? '本地计时中' : '本地计时未开启'}</b><small>${db.track ? '只记录匹配的游戏进程 · 共 ' + db.sessions.length + ' 次' : '授权后在运行期间比对程序路径，仅在本机保存进程名与时间'}</small></div>
+ <div class="syncBlock">${ico('clock', 24)}<div><b>${esc(monitorState)}</b><small title="${esc(monitorDetail)}">${esc(monitorDetail)}</small></div>
  ${btn('tracking', db.track ? '' : 'clock', db.track ? '停止记录' : '授权并开启', '', db.track ? '' : 'primary')}</div></div>`
   const max = Math.max(1, synced[0]?.steam_minutes || 1)
   let ranking = ''

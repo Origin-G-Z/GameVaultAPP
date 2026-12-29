@@ -62,6 +62,10 @@ const lastTime = (g) => Math.max(g.last, g.steam_last || 0)
 // Old Steam history contributes only the portion not already recorded locally.
 const playTime = (g) => Math.max((g.steam_minutes || 0) * 60, g.seconds + (g.steam_offset || 0))
 const playTotal = () => all().reduce((sum, g) => sum + playTime(g), 0)
+function sessionLabel(id) {
+  const elapsed = db.sessions.findLast((s) => s.id === id)?.seconds || 0
+  return '本次计时 · ' + dur(elapsed)
+}
 function totalLabel() {
   const total = playTotal()
   return total ? '累计 ' + dur(total) : db.track || db.steam.id ? '累计 0 分钟' : '计时未开启'
@@ -230,7 +234,7 @@ function nav() {
   header.innerHTML = `<div class="brand">${logo()}<b>GAME<span>VAULT</span></b></div>
  <nav>${tabNames.map((s, i) => btn('tab', tabIcons[i], s, '', tab === i ? 'on' : '', i)).join('')}</nav><div class="space"></div>
  ${btn('steamPanel', 'steam', db?.steam?.id ? 'Steam' : '绑定 Steam', 'Steam 账号与同步', 'steamNav' + (db?.steam?.id ? ' connected' : ''))}${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
- <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', '退出')}`
+ <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', db?.track && db?.background ? '收至系统托盘，继续计时' : '退出 GameVault')}`
   updateSaveNotice()
   if (db) updateGuideView()
 }
@@ -346,7 +350,7 @@ function card(g, i) {
  ${btn('favorite', 'star', '', g.favorite ? '取消收藏' : '加入收藏', g.favorite ? 'fav yes' : 'fav', g.id)}
  ${g.running ? btn('details', 'pad', '运行中', '', 'quick', g.id) : launchAction(g, 'quick')}</div>
  <div class="caption"><strong title="${esc(g.name)}">${esc(g.name)}</strong>
- <small title="${esc(lastTime(g) ? '上次启动 ' + date(lastTime(g)) : '尚未启动')}">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 14)}${esc(g.platform)}<i></i><span>${g.running ? '运行中 · ' + dur(g.seconds) : g.steam_minutes != null ? (cloudOnly(g) ? '未安装 · ' : '') + (g.steam_minutes / 60).toFixed(1) + ' h' : cloudOnly(g) ? '未安装' : sort === 2 ? dur(g.seconds) : relative(lastTime(g))}</span></small></div>
+ <small title="${esc(lastTime(g) ? '上次启动 ' + date(lastTime(g)) : '尚未启动')}">${ico(g.platform === 'Steam' ? 'steam' : 'pad', 14)}${esc(g.platform)}<i></i><span>${g.running ? sessionLabel(g.id) : g.steam_minutes != null ? (cloudOnly(g) ? '未安装 · ' : '') + (g.steam_minutes / 60).toFixed(1) + ' h' : cloudOnly(g) ? '未安装' : sort === 2 ? dur(g.seconds) : relative(lastTime(g))}</span></small></div>
  ${btn('more', 'more', '', '更多操作', 'more', g.id)}</article>`
 }
 function empty(k, title, hint, button = '') {
@@ -733,6 +737,7 @@ window.pad = (b) => {
 }
 let oldStructure = ''
 window.update = (state, failed) => {
+  const closeChanged = db?.track !== state.track || db?.background !== state.background
   const favorites = changedFavorites(db, state)
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
   if (
@@ -748,7 +753,7 @@ window.update = (state, failed) => {
   db = state
   document.body.classList.toggle('minimalMotion', !db.motion)
   if (!mini) updateSaveNotice()
-  if (!mini && steamChanged) {
+  if (!mini && (steamChanged || closeChanged)) {
     nav()
     if (!db.steam.id) steamMode = ''
   }
@@ -766,6 +771,7 @@ window.update = (state, failed) => {
   document.documentElement.style.setProperty('--accent', db.accent)
   const structure = JSON.stringify([
     db.track,
+    db.background,
     db.auto_guides,
     db.steam,
     db.sessions.length,
@@ -840,11 +846,11 @@ window.update = (state, failed) => {
       const n = $('.stats button:last-child')
       if (n) n.innerHTML = ico('clock') + totalLabel()
       $$('.card.active small span').forEach(
-        (e) => (e.textContent = '运行中 · ' + dur(game(e.closest('.card').dataset.id).seconds)),
+        (e) => (e.textContent = sessionLabel(e.closest('.card').dataset.id)),
       )
       const last = $('#resume .last')
       if (last && game(last.dataset.val)?.running)
-        last.querySelector('small').textContent = '运行中 · ' + dur(game(last.dataset.val).seconds)
+        last.querySelector('small').textContent = sessionLabel(last.dataset.val)
     }
   }
   if (modal === 'draw' && drawState?.done && (!game(drawState.pick.id) || game(drawState.pick.id).running))
@@ -1066,6 +1072,7 @@ function act(action, val, anchor) {
     case 'min':
     case 'max':
     case 'close':
+    case 'quit':
     case 'assistant':
     case 'pad':
       send(action)
@@ -1102,6 +1109,9 @@ function act(action, val, anchor) {
       break
     case 'tracking':
       job(action, { on: !db.track })
+      break
+    case 'background':
+      job(action, { on: !db.background })
       break
     case 'clear':
     case 'restore':
