@@ -123,20 +123,31 @@ fn show(win: &Window, view: &WebView, visible: bool) {
     }
 }
 pub fn run() -> Result<()> {
-    unsafe {
-        let h = CreateMutexW(
-            std::ptr::null(),
-            0,
-            wide(r"Local\GameVault.Desktop.v1").as_ptr(),
-        );
-        ensure!(!h.is_null(), "无法锁定游戏库");
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            CloseHandle(h);
-            ensure!(
-                tray::activate_existing(),
-                "已有旧版 GameVault 在运行，请先从任务栏退出旧版再打开新版。"
+    let restarting = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--after-update");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        unsafe {
+            let h = CreateMutexW(
+                std::ptr::null(),
+                0,
+                wide(r"Local\GameVault.Desktop.v1").as_ptr(),
             );
-            return Ok(());
+            ensure!(!h.is_null(), "无法锁定游戏库");
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(h);
+                if restarting && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(150));
+                    continue;
+                }
+                ensure!(
+                    tray::activate_existing(),
+                    "已有旧版 GameVault 在运行，请先从任务栏退出旧版再打开新版。"
+                );
+                return Ok(());
+            }
+            break;
         }
     }
     let root = data_dir()?;
@@ -240,6 +251,8 @@ pub fn run() -> Result<()> {
     let mut guide_cache = guides::Cache::default();
     let mut guide_game = String::new();
     let mut silent_sync = false;
+    let mut updater = updates::Updater::default();
+    let mut note_dirty = false;
     let mut status_icon = tray::Tray::new(main.hwnd() as HWND, event_loop.create_proxy());
     status_icon.refresh(&shared.lock().unwrap(), false);
     event_loop.run(move |event, _, control| {
@@ -247,6 +260,9 @@ pub fn run() -> Result<()> {
         let _keep = &ctx;
         let fire = |small: bool, script: &str| {
             let _ = if small { &mini_view } else { &main_view }.evaluate_script(script);
+        };
+        let report=|up:&updates::Updater|{
+            fire(false,&format!("window.updateReport?.({})",up.status()));
         };
         let broadcast = |data: &str| {
             let js = format!("window.update?.({data},{hotkey_failed})");
@@ -287,6 +303,19 @@ pub fn run() -> Result<()> {
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
+                        "noteDirty" if small=>note_dirty=v["dirty"]==true,
+                        "checkUpdate" if !small=>{updater.check(false,&proxy);report(&updater)}
+                        "downloadUpdate" if !small=>{updater.download(&proxy);report(&updater)}
+                        "cancelUpdate" if !small=>{updater.cancel();report(&updater)}
+                        "releasePage" if !small=>{
+                            if steam_net::open(updates::RELEASES).is_err(){fire(false,"window.toast('无法打开发布页')")}
+                        }
+                        "restartUpdate" if !small=>{
+                            let idle=busy==0&&!note_dirty&&steam_cancel.is_none()&&!quitting&&
+                                !shared.lock().unwrap().games.iter().any(|g|!g.running.is_empty());
+                            if updater.install(idle){quitting=true}
+                            else{report(&updater)}
+                        }
                         "guideSearch"=>{
                             let id=v["id"].as_str().unwrap_or_default();
                             if let Some(g)=shared.lock().unwrap().games.iter().find(|g|g.id==id&&!g.hidden){
@@ -397,6 +426,7 @@ pub fn run() -> Result<()> {
                             }
                             if !started && !small {
                                 started = true;
+                                updater.set_enabled(shared.lock().unwrap().auto_update,&proxy);
                                 busy += 1;
                                 let _ = sender.as_ref().unwrap().send((
                                     false,
@@ -404,6 +434,7 @@ pub fn run() -> Result<()> {
                                     None,
                                 ));
                             }
+                            if !small{report(&updater)}
                         }
                         "drag" => {
                             let _ = w.drag_window();
@@ -505,10 +536,18 @@ pub fn run() -> Result<()> {
                         _=>{}
                     }
                 }
+                EventMsg::Update(event)=>{
+                    if updater.receive(event){report(&updater)}
+                }
                 EventMsg::State(data) => {
                     let available=status_icon.refresh(&shared.lock().unwrap(),false);
                     if !available&&!main.is_visible()&&!quitting {restore()}
-                    broadcast(&data)
+                    broadcast(&data);
+                    let enabled=shared.lock().unwrap().auto_update;
+                    if started&&enabled!=updater.enabled{
+                        updater.set_enabled(enabled,&proxy);
+                        report(&updater)
+                    }
                 }
                 EventMsg::Toast(small, msg) => {
                     busy = busy.saturating_sub(1);

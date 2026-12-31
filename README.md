@@ -1,12 +1,27 @@
-# GameVault 0.7.1
+# GameVault 0.8.0
 
 适用于 Windows 10/11 x64。发布版已静态链接 Visual C++ 运行库，需要 Microsoft Edge WebView2 Runtime。安装包和独立程序未签名。
 
 ## 安装与升级
 
-- 本次更新仅提供 0.7.1 独立 EXE。退出先前运行的 GameVault 后，双击根目录的 `GameVault.exe`。现有 `dist\GameVault-0.6.1-x64.msi` 为旧版本。
+- 本次更新仅提供 0.8.0 独立 EXE。旧版用户请先在托盘或设置中退出 GameVault，再启动项目根目录的 `GameVault.exe`。现有 `dist\GameVault-0.6.1-x64.msi` 为旧版本。
 - 无需安装也可直接运行项目根目录的 `GameVault.exe`。两种方式使用同一份本机游戏库，卸载程序保留个人设置、账号绑定和存档备份。要清除保存的 Steam 密钥，请在卸载前解除绑定。
 - 分享时只发送 MSI 或独立 EXE。安装包不包含个人游戏数据、用户图片、存档或 Steam 密钥。
+
+## 软件更新
+
+「设置 → 软件更新 → 启动时自动检查更新」默认关闭，升级旧配置也不会自动开启。开启时立即检查一次，此后每次启动新进程时在后台检查。恢复托盘窗口不会重复检查。关闭开关后仍可手动检查。
+
+- 更新来源为 [Origin-G-Z/GameVaultAPP 的 GitHub Releases](https://github.com/Origin-G-Z/GameVaultAPP/releases)。只查询正式版本，不使用 Steam 密钥。网络失败时可在更新页重试，启动不会被阻塞。
+- 有新版本时会显示提示和版本说明。用户可稍后处理，或选择「下载更新」。下载可取消，已下载的内容只保留到本次程序退出。点击「安装并重启」前，请保存助手笔记并退出正在计时的游戏。
+- 程序校验 GitHub 提供的 SHA-256、文件大小、Windows x64 架构、产品名和版本。校验无法通过时不会安装。校验依赖 GitHub 发布账号和服务的可信度，程序没有独立的代码签名。
+- 自动替换需要 EXE 所在目录可写。安装时会在原目录保留 `GameVault-旧版本号-时间戳.previous.exe`。替换或创建新进程失败时尝试恢复旧程序。如果新版启动后异常退出，可在彻底退出后手动恢复备份。个人资料与游戏存档不参与替换。
+
+### 发布供应用检测的新版本
+
+1. 在 `Cargo.toml` 中递增版本并更新 `Cargo.lock`，使用本项目的 Windows x64 发布构建。确保 Windows SDK 的 `rc.exe` 可用，文件属性中的产品名为 GameVault 且版本与发布标签一致。
+2. 在目标仓库创建正式 Release，使用 `v主版本.次版本.修订号` 标签，写入更新说明并设为 Latest。仅推送 Git 提交或标签不会触发更新。
+3. 上传 x64 独立程序，文件名使用 `GameVault.exe` 或 `GameVault-版本号-x64.exe`，例如 `GameVault-0.8.1-x64.exe`。附件需不超过 96 MiB 且 GitHub 提供 SHA-256 摘要。附件不符合条件时，客户端只提供发布页链接。
 
 ## 后台计时
 
@@ -117,7 +132,7 @@ Rust 负责发现、启动、计时、备份、相册索引、手柄输入、外
 
 ```powershell
 cargo test --release --locked
-node --test tests/experience.test.cjs tests/favorites.test.cjs tests/assistant.test.cjs
+node --test tests/*.test.cjs
 cargo build --release --locked
 ```
 

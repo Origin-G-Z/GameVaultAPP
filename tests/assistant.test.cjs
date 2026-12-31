@@ -20,6 +20,7 @@ function setup() {
     steam_last: 0,
   }))
   const context = vm.createContext({
+    send:noop,
     game: (id) => games.find((g) => g.id === id),
     db: { games, global_note: '通用内容' },
     selected: 'steam730',

@@ -115,9 +115,14 @@ function helper(force = false) {
   updateClock()
   updateNote()
 }
+let reportedDirty = false
 function updateNote() {
   const field = $('#memo')
   if (!field) return
+  if (reportedDirty !== dirty) {
+    reportedDirty = dirty
+    send('noteDirty', { dirty })
+  }
   $('#noteSize').textContent = field.value.length + ' / 12000'
   $('#saveState').textContent = pendingNote ? '保存中…' : dirty ? '未保存' : field.value ? '已保存' : ''
   $('#saveState').classList.toggle('changed', dirty)

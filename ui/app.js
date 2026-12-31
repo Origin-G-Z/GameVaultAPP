@@ -6,6 +6,7 @@ const main = $('#main'),
   header = $('#header'),
   mini = location.pathname === '/mini'
 const icons = {
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   dice: 'M5 3h14l2 2v14l-2 2H5l-2-2V5z M8 8h.4 M16 8h.4 M12 12h.4 M8 16h.4 M16 16h.4',
   pause: 'M8 5v14 M16 5v14',
   more: 'M5 12h.4 M12 12h.4 M19 12h.4',
@@ -236,6 +237,7 @@ function nav() {
  ${btn('steamPanel', 'steam', db?.steam?.id ? 'Steam' : '绑定 Steam', 'Steam 账号与同步', 'steamNav' + (db?.steam?.id ? ' connected' : ''))}${btn('assistant', 'helper', '', '随行助手 · Ctrl + Shift + G')}${btn('pad', 'pad', '', '全屏手柄模式 · F11')}${btn('settings', 'gear', '', '设置')}
  <div class="divider"></div>${btn('min', 'min', '', '最小化')}${btn('max', 'max', '', '最大化 / 还原')}${btn('close', 'close', '', db?.track && db?.background ? '收至系统托盘，继续计时' : '退出 GameVault')}`
   updateSaveNotice()
+  markUpdate()
   if (db) updateGuideView()
 }
 function needsChoice(g) {
@@ -740,6 +742,7 @@ window.update = (state, failed) => {
   const closeChanged = db?.track !== state.track || db?.background !== state.background
   const favorites = changedFavorites(db, state)
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
+  const updateOptionChanged = db?.auto_update !== state.auto_update
   if (
     !mini &&
     db?.track &&
@@ -863,7 +866,7 @@ window.update = (state, failed) => {
     if (changed) details(selected)
     else if (game(selected)?.running) $('#detailTime').textContent = dur(game(selected).seconds)
   }
-  if (modal === 'settings' && changed) patchSettings()
+  if (modal === 'settings' && (changed || updateOptionChanged)) patchSettings()
   if (modal === 'steam' && steamChanged && steamTask === '') steamPanel()
 }
 let refreshAfter = ''
@@ -872,6 +875,23 @@ function act(action, val, anchor) {
   if (mini && assistantAction(action, val)) return
   if (drawAction(action) || spaceAction(action, val)) return
   switch (action) {
+    case 'autoUpdate':
+      job('autoUpdate', { on: !db.auto_update })
+      break
+    case 'viewUpdate':
+      dismissUpdate()
+      settings('updates')
+      break
+    case 'laterUpdate':
+      dismissUpdate()
+      break
+    case 'checkUpdate':
+    case 'cancelUpdate':
+    case 'downloadUpdate':
+    case 'releasePage':
+    case 'restartUpdate':
+      send(action)
+      break
     case 'guideAssistant':
       send('guideAssistant', { id: val })
       break

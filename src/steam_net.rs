@@ -1,7 +1,6 @@
 //! Steam OpenID 2.0 in the default browser, plus a fixed-host HTTPS Web API client.
 use super::*;
 use std::{
-    ffi::c_void,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     ptr::{null, null_mut},
@@ -9,8 +8,7 @@ use std::{
 };
 use url::{Url, form_urlencoded};
 use windows_sys::Win32::{
-    Foundation::LocalFree, Networking::WinHttp::*, Security::Cryptography::*,
-    UI::Shell::ShellExecuteW,
+    Foundation::LocalFree, Security::Cryptography::*, UI::Shell::ShellExecuteW,
 };
 const PROVIDER: &str = "https://steamcommunity.com/openid/login";
 const NS: &str = "http://specs.openid.net/auth/2.0";
@@ -29,18 +27,6 @@ pub fn open(url: &str) -> Result<()> {
     };
     ensure!(rc as isize > 32, "无法打开系统浏览器或 Steam 客户端");
     Ok(())
-}
-struct Handle(*mut c_void);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe {
-            WinHttpCloseHandle(self.0);
-        }
-    }
-}
-fn handle(p: *mut c_void) -> Result<Handle> {
-    ensure!(!p.is_null(), "建立 Steam 请求失败");
-    Ok(Handle(p))
 }
 pub fn public_search(host: &str, path: &str) -> Result<Vec<u8>> {
     ensure!(
@@ -63,95 +49,29 @@ fn https(host: &str, path: &str, key: Option<&str>, post: &str) -> Result<Vec<u8
         );
         headers.push_str(&format!("x-webapi-key: {token}\r\n"));
     }
-    unsafe {
-        let session = handle(WinHttpOpen(
-            wide(concat!("GameVault/", env!("CARGO_PKG_VERSION"))).as_ptr(),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            null(),
-            null(),
-            0,
-        ))?;
-        let search = key.is_none() && post.is_empty();
+    let search = key.is_none() && post.is_empty();
+    let response = crate::http::request(
+        host,
+        path,
+        &headers,
+        post,
         if search {
-            WinHttpSetTimeouts(session.0, 3000, 4000, 5000, 6500);
+            2 * 1024 * 1024
         } else {
-            WinHttpSetTimeouts(session.0, 8000, 8000, 12000, 20000);
-        }
-        let conn = handle(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
-        let req = handle(WinHttpOpenRequest(
-            conn.0,
-            wide(if post.is_empty() { "GET" } else { "POST" }).as_ptr(),
-            wide(path).as_ptr(),
-            null(),
-            null(),
-            null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-        ensure!(
-            WinHttpSetOption(
-                req.0,
-                WINHTTP_OPTION_REDIRECT_POLICY,
-                (&policy as *const u32).cast(),
-                4
-            ) != 0,
-            "无法设置网络选项"
-        );
-        let n = post.len() as u32;
-        ensure!(
-            WinHttpSendRequest(
-                req.0,
-                wide(headers).as_ptr(),
-                u32::MAX,
-                if n > 0 { post.as_ptr().cast() } else { null() },
-                n,
-                n,
-                0
-            ) != 0
-                && WinHttpReceiveResponse(req.0, null_mut()) != 0,
-            "无法连接 Steam，请检查网络后重试"
-        );
-        let mut code = 0u32;
-        let mut len = 4u32;
-        ensure!(
-            WinHttpQueryHeaders(
-                req.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                null(),
-                (&mut code as *mut u32).cast(),
-                &mut len,
-                null_mut()
-            ) != 0,
-            "无法读取 Steam 响应"
-        );
-        if code == 403 || code == 401 {
-            bail!("Steam 拒绝访问，请检查密钥和游戏详情权限")
-        }
-        ensure!(code == 200, "Steam 暂不可用（HTTP {code}）");
-        let mut out = vec![];
-        let mut buf = [0u8; 16384];
-        loop {
-            let mut n = 0;
-            ensure!(
-                WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n) != 0,
-                "Steam 响应中断"
-            );
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&buf[..n as usize]);
-            ensure!(
-                out.len()
-                    < if search {
-                        2 * 1024 * 1024
-                    } else {
-                        32 * 1024 * 1024
-                    },
-                "响应过大"
-            );
-        }
-        Ok(out)
+            32 * 1024 * 1024
+        },
+        search,
+        |_| true,
+    )?;
+    if matches!(response.code, 401 | 403) {
+        bail!("Steam 拒绝访问，请检查密钥和游戏详情权限")
     }
+    ensure!(
+        response.code == 200,
+        "Steam 暂不可用（HTTP {}）",
+        response.code
+    );
+    Ok(response.body)
 }
 pub fn owned(id: u64, key: &str) -> Result<Value> {
     let path = format!(

@@ -2,6 +2,7 @@
 mod appearance;
 mod desktop;
 mod guides;
+mod http;
 mod saves;
 mod scan;
 mod steam;
@@ -9,6 +10,7 @@ mod steam_cache;
 mod steam_net;
 mod system;
 mod tray;
+mod updates;
 mod vault;
 use anyhow::{Context, Result, bail, ensure};
 use rfd::FileDialog;
@@ -168,6 +170,7 @@ struct Library {
     track: bool,
     background: bool,
     auto_guides: bool,
+    auto_update: bool,
     games: Vec<Game>,
     sessions: Vec<Session>,
     wall: PathBuf,
@@ -189,6 +192,7 @@ impl Default for Library {
             track: false,
             background: true,
             auto_guides: true,
+            auto_update: false,
             games: vec![],
             sessions: vec![],
             wall: PathBuf::new(),
@@ -400,6 +404,15 @@ impl Library {
                 );
                 g.exe = p;
                 self.games.insert(0, g);
+            }
+            "autoUpdate" => {
+                self.auto_update = v["on"] == true;
+                return Ok(if self.auto_update {
+                    "已开启启动时检查更新"
+                } else {
+                    "已关闭启动时检查更新"
+                }
+                .into());
             }
             "autoGuides" => {
                 self.auto_guides = v["on"] == true;
@@ -617,6 +630,7 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Update(updates::Event),
     Tray(tray::Action),
     GameStarted(String, String, bool),
     GuideResults(u64, String, Vec<guides::Guide>),

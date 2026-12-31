@@ -52,6 +52,7 @@ const preferenceSections = [
   ['steam', 'steam', 'Steam 账号', 'STEAM'],
   ['controls', 'pad', '快捷操作', 'CONTROLS'],
   ['data', 'folder', '本地数据', 'STORAGE'],
+  ['updates', 'download', '软件更新', 'UPDATES'],
 ]
 let preferenceSection = 'general',
   editOrigin = false,
@@ -146,7 +147,7 @@ function settings(route = 'general') {
       `<div class="prefRail"><div class="prefBrand">${logo()}<b>设置</b></div>
    <div class="prefMenu" role="group" aria-label="设置分类">${preferenceSections.map(([key, k, name]) => btn('prefPage', k, name, '', '', key)).join('')}</div>
    ${btn('quit', 'close', '退出 GameVault', '完全退出并停止后台计时', 'quitApp')}
-   <div class="prefVersion">GAMEVAULT <span>V0.7.1</span></div></div>
+   <div class="prefVersion">GAMEVAULT <span>V${esc(updateStatus.current)}</span></div></div>
    <div class="prefPane"><div class="prefHeading"><h3></h3><small></small></div>
    <div class="prefScroll"></div></div>`,
       'prefShell',
@@ -161,10 +162,16 @@ function settings(route = 'general') {
   }
   $('.prefHeading h3').textContent = tabRow[2]
   $('.prefHeading small').textContent = tabRow[3]
-  area.innerHTML = { general: generalPane, steam: accountPane, controls: controlsPane, data: dataPane }[
-    route
-  ]()
+  area.innerHTML = {
+    general: generalPane,
+    steam: accountPane,
+    controls: controlsPane,
+    data: dataPane,
+    updates: updatesPane,
+  }[route]()
   area.scrollTop = pos
+  if (route === 'updates') dismissUpdate()
+  markUpdate()
   if (!same) {
     const dir =
       preferenceSections.indexOf(tabRow) > preferenceSections.findIndex((s) => s[0] === previous) ? 1 : -1
@@ -188,6 +195,14 @@ function patchSettings() {
       b.querySelector('span').textContent = on ? '已开启' : '已关闭'
     }
   } else if (preferenceSection === 'data') settings('data')
+  else if (preferenceSection === 'updates') {
+    const toggle = $('[data-do="autoUpdate"]')
+    if (toggle) {
+      toggle.setAttribute('aria-checked', String(db.auto_update))
+      toggle.title = db.auto_update ? '关闭启动时检查更新' : '开启启动时检查更新'
+      toggle.querySelector('span').textContent = db.auto_update ? '已开启' : '已关闭'
+    }
+  }
 }
 
 function edit() {
@@ -262,4 +277,100 @@ function backPanel() {
     return
   }
   dismissPanel()
+}
+
+let updateStatus = { current: '…', phase: 'idle' },
+  dismissedVersion = ''
+function updateAvailable() {
+  return !!updateStatus.release && ['available', 'downloading', 'ready'].includes(updateStatus.phase)
+}
+function markUpdate() {
+  if (mini) return
+  for (const node of [$('header [data-do="settings"]'), $('[data-do="prefPage"][data-val="updates"]')]) {
+    node?.classList.toggle('updateDot', updateAvailable())
+  }
+}
+function dismissUpdate() {
+  dismissedVersion = updateStatus.release?.version || ''
+  $('#updateNotice').hidden = true
+}
+function updateActions() {
+  const s = updateStatus,
+    release = s.release
+  if (s.phase === 'checking') return btn('cancelUpdate', '', '取消')
+  if (s.phase === 'downloading') return btn('cancelUpdate', '', '取消下载')
+  if (s.phase === 'ready')
+    return btn('cancelUpdate', '', '丢弃下载') + btn('restartUpdate', 'check', '安装并重启', '', 'primary')
+  const check = btn(
+    'checkUpdate',
+    'scan',
+    s.phase === 'failed' ? '重试' : '检查更新',
+    '',
+    release ? '' : 'primary',
+  )
+  return check + (release?.compatible ? btn('downloadUpdate', 'download', '下载更新', '', 'primary') : '')
+}
+function updateResult() {
+  const s = updateStatus,
+    r = s.release
+  const labels = {
+    idle: '尚未检查更新',
+    checking: '正在检查更新…',
+    available: '发现新版本',
+    ready: '已校验下载文件',
+    downloading: '正在下载更新',
+    failed: '检查失败',
+    current: '没有可用的新版本',
+    empty: '暂未发布正式版本',
+  }
+  const hint =
+    s.phase === 'ready'
+      ? '安装将重启 GameVault。原程序会备份到同一目录，游戏数据和设置将保留。'
+      : r && !r.compatible
+        ? '发布页暂无带校验信息的 x64 独立 EXE，可前往 GitHub 查看。'
+        : s.checked
+          ? '上次检查　' + date(s.checked)
+          : '更新来源　GitHub Releases'
+  return `<div class="updateLine"><div><b>${labels[s.phase] || labels.idle} ${r ? ' v' + esc(r.version) : ''}</b><p>${esc(hint)}</p></div><div class="updateButtons">${updateActions()}</div></div>
+ ${s.phase === 'downloading' ? '<div class="downloadProgress"><progress max="100" value="' + s.percent + '"></progress><span>' + s.percent + '%</span></div>' : ''}
+ ${s.error ? '<p class="updateError" role="alert">' + esc(s.error) + '</p>' : ''}
+ ${r ? '<div class="releaseNotes"><b>更新说明' + (r.size ? '　·　' + (r.size / 1048576).toFixed(1) + ' MB' : '') + '</b><p>' + esc(r.notes || '发布者未填写更新说明。') + '</p></div>' : ''}`
+}
+function updatesPane() {
+  return `<div class="updateBanner">${logo()}<div><div class="kicker">GAMEVAULT</div><h3>当前版本　v${esc(updateStatus.current)}</h3></div><div class="space"></div><small>Windows x64</small></div>
+ <div class="prefGroup">${prefRow('download', '启动时自动检查更新', '每次启动时检查正式版本，下载和重启前由你确认。', toggleOption('autoUpdate', '启动时检查更新', !!db.auto_update))}</div>
+ <div id="updateResult" aria-live="polite">${updateResult()}</div>
+ <div class="updateSource"><span>Origin-G-Z / GameVaultAPP</span>${btn('releasePage', 'right', '打开发布页')}</div>`
+}
+window.updateReport = (status) => {
+  if (mini) return
+  const previous = updateStatus
+  updateStatus = status
+  markUpdate()
+  const version = $('.prefVersion span')
+  if (version) version.textContent = 'V' + status.current
+  const panel = $('#updateResult')
+  if (panel) {
+    if (
+      previous.phase === 'downloading' &&
+      status.phase === 'downloading' &&
+      panel.querySelector('progress')
+    ) {
+      panel.querySelector('progress').value = status.percent
+      panel.querySelector('.downloadProgress span').textContent = status.percent + '%'
+    } else panel.innerHTML = updateResult()
+  }
+  const notice = $('#updateNotice')
+  const shouldNotify =
+    updateAvailable() &&
+    status.phase === 'available' &&
+    status.automatic &&
+    db?.auto_update &&
+    !panel &&
+    dismissedVersion !== status.release.version
+  if (shouldNotify) {
+    notice.innerHTML = `<div>${ico('download', 21)}<span><b>发现新版本 v${esc(status.release.version)}</b><small>GameVault　·　正式版</small></span></div>
+   ${btn('laterUpdate', '', '稍后')}${btn('viewUpdate', '', '查看更新', '', 'primary')}`
+  }
+  notice.hidden = !shouldNotify
 }
