@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod appearance;
 mod desktop;
+mod drive;
 mod guides;
 mod http;
 mod saves;
@@ -80,6 +81,8 @@ struct Game {
     banner: PathBuf,
     custom: PathBuf,
     favorite: bool,
+    favorite_rev: u64,
+    note_rev: u64,
     hidden: bool,
     args: String,
     last: u64,
@@ -157,6 +160,8 @@ impl Game {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Session {
+    #[serde(default)]
+    remote: String,
     id: String,
     process: String,
     start: u64,
@@ -165,6 +170,7 @@ struct Session {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Library {
+    drive: drive::State,
     steam: steam::Account,
     player: String,
     track: bool,
@@ -187,6 +193,7 @@ struct Library {
 impl Default for Library {
     fn default() -> Self {
         Self {
+            drive: Default::default(),
             player: "玩家".into(),
             steam: steam::Account::default(),
             track: false,
@@ -445,6 +452,7 @@ impl Library {
                 .into());
             }
             "clearHistory" => {
+                self.drive.ignore_before = now();
                 self.sessions.clear();
                 for g in &mut self.games {
                     g.seconds = 0;
@@ -477,6 +485,7 @@ impl Library {
             "favorite" => {
                 let g = self.game(id)?;
                 g.favorite = !g.favorite;
+                g.favorite_rev = millis().max(g.favorite_rev.saturating_add(1));
                 return Ok(if g.favorite {
                     "已加入收藏"
                 } else {
@@ -497,9 +506,12 @@ impl Library {
             }
             "note" => {
                 if id.is_empty() {
+                    self.drive.global_rev = millis().max(self.drive.global_rev.saturating_add(1));
                     self.global_note = get("text").into()
                 } else {
-                    self.game(id)?.note = get("text").into()
+                    let g = self.game(id)?;
+                    g.note_rev = millis().max(g.note_rev.saturating_add(1));
+                    g.note = get("text").into()
                 }
             }
             "launch" => {
@@ -608,6 +620,7 @@ impl Library {
                     g.running = proc.clone();
                     active.insert(g.id.clone(), self.sessions.len());
                     self.sessions.push(Session {
+                        remote: String::new(),
                         id: g.id.clone(),
                         start: g.last,
                         seconds: 0,
@@ -630,6 +643,7 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Drive(String),
     Update(updates::Event),
     Tray(tray::Action),
     GameStarted(String, String, bool),
@@ -652,9 +666,14 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
     let mut active = HashMap::new();
     let mut last = Instant::now();
     let mut flush = last;
+    let mut drive = drive::Service::new(&root, &proxy);
     loop {
         let mut push = false;
         match rx.recv_timeout(Duration::from_millis(350)) {
+            Ok((false, v, _)) if v["action"] == "drive" => {
+                drive.handle(&mut db, &v);
+                push = true;
+            }
             Ok((false, v, _)) if v["action"] == "findSaves" => {
                 let id = v["id"].as_str().unwrap_or_default();
                 let request = v["request"].as_u64().unwrap_or_default();
@@ -699,6 +718,20 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                             last = Instant::now()
                         }
                         db = next;
+                        if matches!(
+                            action,
+                            "backup"
+                                | "restore"
+                                | "favorite"
+                                | "note"
+                                | "scan"
+                                | "add"
+                                | "edit"
+                                | "clearHistory"
+                                | "#snapshot"
+                        ) {
+                            drive.changed();
+                        }
                         push = true;
                         if action == "launch"
                             && let Some(g) = db.games.iter().find(|g| g.id == v["id"])
@@ -734,6 +767,7 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
             if db.tick(elapsed, &mut active, system::processes) {
                 push = true;
                 if previous != active {
+                    drive.changed();
                     for g in &db.games {
                         if active.contains_key(&g.id) && !previous.contains_key(&g.id) {
                             let _ = proxy.send_event(EventMsg::GameStarted(
@@ -752,6 +786,7 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                 }
             }
         }
+        push |= drive.poll(&mut db);
         if db.alarm > 0 && now() >= db.alarm {
             db.alarm = 0;
             db.alarm_length = 0;

@@ -50,6 +50,7 @@ function syncFavorites(changes) {
 const preferenceSections = [
   ['general', 'gear', '常规设置', 'GENERAL'],
   ['steam', 'steam', 'Steam 账号', 'STEAM'],
+  ['drive', 'onedrive', '云同步', 'ONEDRIVE'],
   ['controls', 'pad', '快捷操作', 'CONTROLS'],
   ['data', 'folder', '本地数据', 'STORAGE'],
   ['updates', 'download', '软件更新', 'UPDATES'],
@@ -71,7 +72,7 @@ function generalPane() {
  <div>${btn('profile', 'photos', '首页大图')}${btn('paper', 'brush', '游戏库壁纸')}</div></div>
  <h4 class="panelLabel">游戏与助手</h4>
  <div class="prefGroup">
- ${prefRow('clock', '进程与时长记录', '开启后仅在本机记录游戏进程名和游玩时长。', toggleOption('tracking', '进程与时长记录', db.track))}
+ ${prefRow('clock', '进程与时长记录', '在本机记录游戏进程名和时长。云同步可单独开启。', toggleOption('tracking', '进程与时长记录', db.track))}
  ${prefRow('time', '关闭窗口后继续计时', '开启进程记录后，点 × 收到托盘。右键托盘图标可退出。', toggleOption('background', '后台计时', db.background))}
  ${prefRow('search', '启动时联网搜索攻略', '按游戏名查询游民星空和哔哩哔哩，在助手中查看。', toggleOption('autoGuides', '启动时联网搜索攻略', db.auto_guides))}
  </div>
@@ -165,6 +166,7 @@ function settings(route = 'general') {
   area.innerHTML = {
     general: generalPane,
     steam: accountPane,
+    drive: drivePane,
     controls: controlsPane,
     data: dataPane,
     updates: updatesPane,
@@ -241,7 +243,8 @@ function confirmAction(what, val) {
     if (!b) return toast('备份已变化，请重新选择')
     askPanel(
       '恢复存档',
-      '请先退出游戏。恢复前会自动备份当前存档，随后覆盖同名文件，保留其他文件。',
+      (b.downloaded ? '请确认此 OneDrive 备份来自可信设备。' : '') +
+        '请先退出游戏。恢复前会自动备份当前存档，随后覆盖同名文件，保留其他文件。',
       'doRestore',
       '恢复这份备份',
       val,
@@ -250,7 +253,7 @@ function confirmAction(what, val) {
   } else {
     askPanel(
       '清空本地记录',
-      '将移除全部本地游玩记录和计时时长。Steam 历史时长和游戏存档会保留。清空后无法撤销。',
+      '将清空本机记录与计时，保留 Steam 历史时长和存档。下次同步将更新本设备的云端记录，其他设备的历史不会被清除或重新导入本机。此操作无法撤销。',
       'clearHistory',
       '清空本地记录',
       '',
@@ -269,6 +272,11 @@ function backPanel() {
   }
   if (modal === 'edit' && editOrigin && game(selected)) {
     details(selected)
+    return
+  }
+  if (modal === 'confirm' && confirmReturn === 'drive') {
+    confirmReturn = ''
+    settings('drive')
     return
   }
   if (modal === 'confirm' && confirmReturn === 'steam') {

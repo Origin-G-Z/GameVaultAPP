@@ -1,7 +1,7 @@
 use super::*;
 use std::os::windows::fs::MetadataExt;
 
-fn check_dir(path: &Path) -> Result<()> {
+pub(crate) fn check_dir(path: &Path) -> Result<()> {
     ensure!(
         fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
         "不支持链接或重解析点"
@@ -12,7 +12,7 @@ fn check_dir(path: &Path) -> Result<()> {
     );
     Ok(())
 }
-fn entries(root: &Path) -> Result<Vec<(PathBuf, bool)>> {
+pub(crate) fn entries(root: &Path) -> Result<Vec<(PathBuf, bool)>> {
     check_dir(root)?;
     let mut list = vec![];
     for entry in WalkDir::new(root).min_depth(1) {
@@ -71,6 +71,10 @@ pub struct Backup {
     pub size: u64,
     pub source: PathBuf,
     pub safety: bool,
+    #[serde(default)]
+    pub cloud_file: String,
+    #[serde(default)]
+    pub downloaded: bool,
 }
 pub fn backup(root: &Path, g: &Game, safety: bool) -> Result<Backup> {
     validate(root, &g.save)?;
@@ -96,6 +100,8 @@ pub fn backup(root: &Path, g: &Game, safety: bool) -> Result<Backup> {
         size,
         source: g.save.clone(),
         safety,
+        cloud_file: String::new(),
+        downloaded: false,
     })
 }
 pub fn restore(root: &Path, g: &Game, stamp: u64) -> Result<()> {

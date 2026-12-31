@@ -107,6 +107,10 @@ function helper(force = false) {
     selected = ''
     $('#memo').value = noteFor('')
   }
+  if (!dirty && !pendingNote && $('#memo').value !== noteFor(selected)) {
+    $('#memo').value = noteFor(selected)
+    force = true
+  }
   if (force) {
     helperCard()
     $('#hideKey').textContent = window.hotkeyFailed ? 'Esc 隐藏' : 'Ctrl + Shift + G'

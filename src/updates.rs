@@ -252,7 +252,7 @@ fn download(
     }
     bail!("下载重定向过多")
 }
-fn sha256(bytes: &[u8]) -> Result<String> {
+pub(crate) fn sha256(bytes: &[u8]) -> Result<String> {
     let mut output = [0u8; 32];
     unsafe {
         let mut alg = null_mut();

@@ -6,6 +6,8 @@ const main = $('#main'),
   header = $('#header'),
   mini = location.pathname === '/mini'
 const icons = {
+  onedrive:
+    'M7 18H5a4 4 0 0 1-.4-8 6.6 6.6 0 0 1 12.7-1.5A4.8 4.8 0 1 1 18 18h-3 M8.5 13 11 10.5l2.5 2.5 M11 11v9',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   dice: 'M5 3h14l2 2v14l-2 2H5l-2-2V5z M8 8h.4 M16 8h.4 M12 12h.4 M8 16h.4 M16 16h.4',
   pause: 'M8 5v14 M16 5v14',
@@ -64,7 +66,7 @@ const lastTime = (g) => Math.max(g.last, g.steam_last || 0)
 const playTime = (g) => Math.max((g.steam_minutes || 0) * 60, g.seconds + (g.steam_offset || 0))
 const playTotal = () => all().reduce((sum, g) => sum + playTime(g), 0)
 function sessionLabel(id) {
-  const elapsed = db.sessions.findLast((s) => s.id === id)?.seconds || 0
+  const elapsed = db.sessions.findLast((s) => s.id === id && !s.remote)?.seconds || 0
   return '本次计时 · ' + dur(elapsed)
 }
 function totalLabel() {
@@ -739,6 +741,11 @@ window.pad = (b) => {
 }
 let oldStructure = ''
 window.update = (state, failed) => {
+  const driveChanged =
+    db?.drive?.synced !== state.drive?.synced ||
+    db?.drive?.account !== state.drive?.account ||
+    db?.drive?.enabled !== state.drive?.enabled ||
+    db?.drive?.previous.length !== state.drive?.previous.length
   const closeChanged = db?.track !== state.track || db?.background !== state.background
   const favorites = changedFavorites(db, state)
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
@@ -756,6 +763,7 @@ window.update = (state, failed) => {
   db = state
   document.body.classList.toggle('minimalMotion', !db.motion)
   if (!mini) updateSaveNotice()
+  if (!mini && driveChanged) refreshDrive()
   if (!mini && (steamChanged || closeChanged)) {
     nav()
     if (!db.steam.id) steamMode = ''
@@ -778,6 +786,7 @@ window.update = (state, failed) => {
     db.auto_guides,
     db.steam,
     db.sessions.length,
+    db.sessions.filter((s) => s.remote).reduce((sum, s) => sum + s.seconds, 0),
     db.motion,
     db.scene,
     db.player,
@@ -872,6 +881,7 @@ window.update = (state, failed) => {
 let refreshAfter = ''
 function act(action, val, anchor) {
   const data = { id: val || selected }
+  if (!mini && action.startsWith('drive') && driveAction(action, val)) return
   if (mini && assistantAction(action, val)) return
   if (drawAction(action) || spaceAction(action, val)) return
   switch (action) {

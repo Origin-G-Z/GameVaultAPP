@@ -19,6 +19,11 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             "text/html; charset=utf-8",
             include_bytes!("../ui/index.html").to_vec(),
         )),
+        "/drive.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/drive.js").to_vec(),
+        )),
+        "/drive.css" => Some(("text/css", include_bytes!("../ui/drive.css").to_vec())),
         "/app.css" => Some(("text/css", include_bytes!("../ui/app.css").to_vec())),
         "/panels.css" => Some(("text/css", include_bytes!("../ui/panels.css").to_vec())),
         "/assistant.css" => Some(("text/css", include_bytes!("../ui/assistant.css").to_vec())),
@@ -303,6 +308,10 @@ pub fn run() -> Result<()> {
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
+                        "drive" if !small=>{let _=sender.as_ref().unwrap().send((false,v,None));}
+                        "driveBrowser" if !small=>{
+                            if steam_net::open("https://microsoft.com/devicelogin").is_err(){fire(false,"window.toast('无法打开微软登录页面')")}
+                        }
                         "noteDirty" if small=>note_dirty=v["dirty"]==true,
                         "checkUpdate" if !small=>{updater.check(false,&proxy);report(&updater)}
                         "downloadUpdate" if !small=>{updater.download(&proxy);report(&updater)}
@@ -434,7 +443,10 @@ pub fn run() -> Result<()> {
                                     None,
                                 ));
                             }
-                            if !small{report(&updater)}
+                            if !small{
+                                fire(false,&format!("window.driveClient={}",json!(drive::default_client())));
+                                report(&updater)
+                            }
                         }
                         "drag" => {
                             let _ = w.drag_window();
@@ -539,6 +551,7 @@ pub fn run() -> Result<()> {
                 EventMsg::Update(event)=>{
                     if updater.receive(event){report(&updater)}
                 }
+                EventMsg::Drive(status)=>fire(false,&format!("window.driveReport?.({status})")),
                 EventMsg::State(data) => {
                     let available=status_icon.refresh(&shared.lock().unwrap(),false);
                     if !available&&!main.is_visible()&&!quitting {restore()}

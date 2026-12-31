@@ -30,6 +30,27 @@ pub fn request(
     post: &str,
     limit: usize,
     short_timeout: bool,
+    progress: impl FnMut(usize) -> bool,
+) -> Result<Response> {
+    let method = if post.is_empty() { "GET" } else { "POST" };
+    request_bytes(
+        host,
+        path,
+        headers,
+        (method, post.as_bytes()),
+        limit,
+        short_timeout,
+        progress,
+    )
+}
+
+pub fn request_bytes(
+    host: &str,
+    path: &str,
+    headers: &str,
+    (method, post): (&str, &[u8]),
+    limit: usize,
+    short_timeout: bool,
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Response> {
     unsafe {
@@ -49,7 +70,7 @@ pub fn request(
         let conn = handle(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
         let req = handle(WinHttpOpenRequest(
             conn.0,
-            wide(if post.is_empty() { "GET" } else { "POST" }).as_ptr(),
+            wide(method).as_ptr(),
             wide(path).as_ptr(),
             null(),
             null(),
@@ -94,7 +115,7 @@ pub fn request(
             "无法读取网络响应"
         );
         let mut out = vec![];
-        if code != 200 {
+        if !(200..300).contains(&code) && !(host == "login.microsoftonline.com" && code == 400) {
             let mut redirect = None;
             if matches!(code, 301 | 302 | 303 | 307 | 308) {
                 let mut value = vec![0u16; 8192];

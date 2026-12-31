@@ -452,7 +452,7 @@ function weekBars(history) {
     if (day) day.seconds += record.seconds
   }
   const peak = Math.max(1, ...days.map((d) => d.seconds))
-  return `<div class="weekPlot" aria-label="近七天的本地游玩时长">${days.map((d) => `<div title="${d.label} · ${dur(d.seconds)}"><div class="barWell"><i class="weekFill" style="height:${(d.seconds / peak) * 100}%"></i></div><small>${d.label}</small></div>`).join('')}</div>`
+  return `<div class="weekPlot" aria-label="近七天的游玩时长">${days.map((d) => `<div title="${d.label} · ${dur(d.seconds)}"><div class="barWell"><i class="weekFill" style="height:${(d.seconds / peak) * 100}%"></i></div><small>${d.label}</small></div>`).join('')}</div>`
 }
 function rankedGame(g, i, max) {
   return `<button class="playRank" data-do="details" data-val="${g.id}">
@@ -468,7 +468,9 @@ function historyPage(live = false) {
   start.setDate(start.getDate() - 6)
   const week = historyRange === 1,
     steam = historyRange === 2
-  const history = db.sessions.filter((s) => !week || s.start >= start.getTime() / 1000).reverse()
+  const history = db.sessions
+    .filter((s) => !week || s.start >= start.getTime() / 1000)
+    .sort((a, b) => b.start - a.start)
   const total = history.reduce((a, s) => a + s.seconds, 0)
   const synced = all()
     .filter((g) => g.in_library && g.steam_minutes != null)
@@ -483,7 +485,7 @@ function historyPage(live = false) {
     : steam
       ? synced[0]
       : all().sort((a, b) => playTime(b) - playTime(a))[0]
-  const headline = week ? '近 7 天 · 本地游玩' : steam ? 'Steam 累计时长' : '累计游玩 · 去重后'
+  const headline = week ? '近 7 天 · 游玩时长' : steam ? 'Steam 累计时长' : '累计游玩 · 去重后'
   const value = week ? total : steam ? steamTotal : combined
   const best = leader ? (steam ? leader.steam_minutes * 60 : playTime(leader)) : 0
   const tabs = `<div class="seg timeSwitch">${btn('range', '', '近 7 天', '', week ? 'on' : '', 1)}${btn('range', '', '全部记录', '', !historyRange ? 'on' : '', 0)}${btn('range', 'steam', 'Steam 时长', '', steam ? 'on' : '', 2)}</div>`
@@ -499,7 +501,7 @@ function historyPage(live = false) {
         ]
       : [
           ['Steam 时长', db.steam.id ? dur(steamTotal) : '未绑定'],
-          ['本地记录', dur(total)],
+          ['游玩记录', dur(total)],
         ]
   const cover = leader && value ? backdrop(leader) : '/aurora'
   // Keep the ranking, keyboard focus and artwork in place during timer ticks.
@@ -538,7 +540,7 @@ function historyPage(live = false) {
       ? '正在计时 · ' + liveGames.length + ' 款游戏'
       : '监测已开启 · 等待游戏'
   const monitorDetail = !db.track
-    ? '授权后在运行期间比对程序路径，仅在本机保存进程名与时间'
+    ? '授权后在运行期间比对程序路径，进程名仅保留在本机'
     : liveGames.length
       ? liveGames.map((g) => g.name + ' / ' + g.running).join(' · ')
       : db.background
@@ -579,7 +581,7 @@ function historyPage(live = false) {
       rows += `<div class="line record">${g ? art(g) : '<span></span>'}<b>${esc(g?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${clip(when.getHours(), 2)}:${clip(when.getMinutes(), 2)} 开始</span><strong>${dur(s.seconds)}</strong></div>`
     }
     rows =
-      `<div class="subbar sectionTitle"><h3>本地游玩记录</h3><div class="space"></div>${db.sessions.length ? btn('clear', '', '清空全部本地记录', '', 'danger') : ''}</div>` +
+      `<div class="subbar sectionTitle"><h3>游玩记录</h3><div class="space"></div>${db.sessions.length ? btn('clear', '', '清空全部本地记录', '', 'danger') : ''}</div>` +
       (rows ||
         `<div class="noSession">${ico('time', 23)}${week ? '最近 7 天没有本地记录。' : db.track ? '下一次游玩的进程与时长会显示在这里。' : '开启本地计时后，可查看每次游玩的进程与时长。'}</div>`)
   }
@@ -652,13 +654,13 @@ function bytesLabel(bytes) {
 function archiveBody(g, dir) {
   const first = g.backups.length === 0
   return (
-    `<section id="suggestions" ${dir ? 'hidden' : ''}></section>` +
+    `<section id="suggestions" ${dir ? 'hidden' : ''}></section><div id="driveSnapshots">${driveArchive(g)}</div>` +
     (first
       ? !dir
         ? ''
         : `<div class="archiveIntro">${vaultDrawing()}<div><div class="kicker"><i></i> SNAPSHOT　/　00</div><h3>创建第一份备份</h3><p>退出游戏后，保存当前目录的完整副本。<br>每次恢复前都会自动备份当时的存档。</p>${btn('saveFolder', 'folder', '查看存档文件')}</div></div>`
       : `<div class="sectionTitle"><h3>备份时间线</h3><small>${g.backups.length} 份</small></div>
- <div class="saveTimeline">${g.backups.map((b, i) => `<div class="snapshot"><i></i><span class="stamp">${clip(g.backups.length - i, 2)}</span><div><b>${b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><small>${date(b.stamp / 1000)}</small></div><div class="space"></div><code title="${esc(b.source)}">${bytesLabel(b.size)}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`).join('')}</div>`)
+ <div class="saveTimeline">${g.backups.map((b, i) => `<div class="snapshot"><i></i><span class="stamp">${clip(g.backups.length - i, 2)}</span><div><b>${b.downloaded ? 'OneDrive 下载' : b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><small>${date(b.stamp / 1000)}</small></div><div class="space"></div><code title="${esc(b.source)}">${bytesLabel(b.size)}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`).join('')}</div>`)
   )
 }
 function albumBody(g, dir) {
