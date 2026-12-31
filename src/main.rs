@@ -255,6 +255,7 @@ impl Library {
         let mut db: Self =
             serde_json::from_slice(&fs::read(p)?).context("游戏库数据损坏，已保留原文件")?;
         db.migrate_wall();
+        db.drive.migrate();
         for g in &mut db.games {
             g.reconcile_time();
         }

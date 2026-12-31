@@ -40,7 +40,7 @@ fn task(root: &Path) -> Task {
 }
 fn library(id: &str) -> Result<Library> {
     let mut db = Library::default();
-    assert!(!db.drive.enabled && db.drive.account.is_empty());
+    assert!(!db.drive.enabled && db.drive.folder.is_none());
     db.drive.device = device_id()?;
     db.games.push(Game::new(
         id.into(),

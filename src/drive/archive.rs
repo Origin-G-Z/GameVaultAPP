@@ -169,7 +169,7 @@ impl Drop for Import {
 impl Import {
     pub fn prepare(root: &Path, g: &Game, key: &str, f: &File, data: &[u8]) -> Result<Self> {
         let expected = format!("gvb1-{key}-{}-{}-{}.bin", f.stamp, f.size, sha256(data)?);
-        ensure!(expected == f.name, "云端备份校验失败，请重新同步");
+        ensure!(expected == f.name, "OneDrive 备份校验失败，请重新同步");
         vault::validate(root, &g.save)?;
         let tmp = root.join(format!("import-{}.partial", device_id()?));
         fs::create_dir(&tmp)?;
@@ -195,12 +195,12 @@ impl Import {
             "游戏关联已变化，请重新同步"
         );
         let g = db.game(&self.id)?;
-        ensure!(self.backup.source == g.save, "存档目录已变化，请重新下载");
+        ensure!(self.backup.source == g.save, "存档目录已变化，请重新导入");
         ensure!(
             !g.backups
                 .iter()
                 .any(|b| b.cloud_file == self.backup.cloud_file && b.source == g.save),
-            "此备份已下载"
+            "此备份已导入"
         );
         let base = root.join("backups").join(&g.id);
         fs::create_dir_all(&base)?;

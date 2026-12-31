@@ -309,9 +309,6 @@ pub fn run() -> Result<()> {
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
                         "drive" if !small=>{let _=sender.as_ref().unwrap().send((false,v,None));}
-                        "driveBrowser" if !small=>{
-                            if steam_net::open("https://microsoft.com/devicelogin").is_err(){fire(false,"window.toast('无法打开微软登录页面')")}
-                        }
                         "noteDirty" if small=>note_dirty=v["dirty"]==true,
                         "checkUpdate" if !small=>{updater.check(false,&proxy);report(&updater)}
                         "downloadUpdate" if !small=>{updater.download(&proxy);report(&updater)}
@@ -443,10 +440,7 @@ pub fn run() -> Result<()> {
                                     None,
                                 ));
                             }
-                            if !small{
-                                fire(false,&format!("window.driveClient={}",json!(drive::default_client())));
-                                report(&updater)
-                            }
+                            if !small{report(&updater)}
                         }
                         "drag" => {
                             let _ = w.drag_window();

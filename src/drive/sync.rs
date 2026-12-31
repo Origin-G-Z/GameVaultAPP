@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, HashSet};
 const SNAPSHOT_LIMIT: usize = 16 * 1024 * 1024;
 
-// Only these fields are serialized for Graph. Never serialize Library or Game here.
+// Only these fields are written to the OneDrive folder. Never serialize Library or Game here.
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Record {
     favorite: (u64, bool),
@@ -95,7 +95,7 @@ impl Profile {
                     && p.start > 0
                     && p.start <= max / 1000
                     && p.seconds <= max / 1000 - p.start),
-            "云端记录格式或时间异常，请检查系统时钟"
+            "同步记录格式或时间异常，请检查系统时钟"
         );
         Ok(())
     }
@@ -244,7 +244,7 @@ pub(super) fn exchange(api: &impl Storage, task: &Task, db: &Library) -> Result<
     let map = keys(db)?;
     let device = &db.drive.device;
     ensure!(hex(device, 32), "本机同步标识损坏");
-    task.report("正在读取云端记录", "");
+    task.report("正在读取 OneDrive 文件夹");
     let mut names: HashSet<_> = api.list()?.into_iter().collect();
     let mut changes = Changes {
         skipped: db.games.len() - map.len(),
@@ -263,12 +263,12 @@ pub(super) fn exchange(api: &impl Storage, task: &Task, db: &Library) -> Result<
         else {
             continue;
         };
-        ensure!(changes.peers.len() < 100, "云端设备记录过多");
+        ensure!(changes.peers.len() < 100, "同步设备记录过多");
         let bytes = api.get(n, SNAPSHOT_LIMIT)?;
         total += bytes.len();
-        ensure!(total <= 64 * 1024 * 1024, "云端记录过大");
+        ensure!(total <= 64 * 1024 * 1024, "同步记录过大");
         let mut profile: Profile =
-            serde_json::from_slice(&bytes).context("云端记录损坏，已停止同步")?;
+            serde_json::from_slice(&bytes).context("同步记录损坏，已停止同步")?;
         profile.validate(id)?;
         if n == &own {
             // Preserve records for games not currently present in this library.
@@ -321,7 +321,7 @@ pub(super) fn exchange(api: &impl Storage, task: &Task, db: &Library) -> Result<
             };
             if names.insert(file.name.clone()) {
                 uploads += 1;
-                task.report(&format!("正在上传第 {uploads} 份备份"), "");
+                task.report(&format!("正在写入第 {uploads} 份备份"));
                 task.check()?;
                 if let Err(error) = api.put(&file.name, &bytes) {
                     task.check()?;

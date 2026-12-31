@@ -81,8 +81,8 @@ pub fn owned(id: u64, key: &str) -> Result<Value> {
     serde_json::from_slice(&body).context("Steam 返回了无法识别的游戏库")
 }
 // DPAPI binds the optional Web API key to this Windows user. Never put it in library.json.
-pub(crate) fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
-    ensure!(!bytes.is_empty() && bytes.len() < 65536, "密钥文件无效");
+fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
+    ensure!(!bytes.is_empty() && bytes.len() < 8192, "密钥文件无效");
     let src = CRYPT_INTEGER_BLOB {
         cbData: bytes.len() as u32,
         pbData: bytes.as_ptr().cast_mut(),

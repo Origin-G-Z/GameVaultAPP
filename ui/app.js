@@ -743,7 +743,7 @@ let oldStructure = ''
 window.update = (state, failed) => {
   const driveChanged =
     db?.drive?.synced !== state.drive?.synced ||
-    db?.drive?.account !== state.drive?.account ||
+    db?.drive?.folder?.id !== state.drive?.folder?.id ||
     db?.drive?.enabled !== state.drive?.enabled ||
     db?.drive?.previous.length !== state.drive?.previous.length
   const closeChanged = db?.track !== state.track || db?.background !== state.background

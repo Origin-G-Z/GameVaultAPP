@@ -172,6 +172,7 @@ function settings(route = 'general') {
     updates: updatesPane,
   }[route]()
   area.scrollTop = pos
+  if (route === 'drive' && !same) driveCmd('detect')
   if (route === 'updates') dismissUpdate()
   markUpdate()
   if (!same) {

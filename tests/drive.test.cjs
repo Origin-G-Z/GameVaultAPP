@@ -4,15 +4,16 @@ const vm = require('node:vm')
 const fs = require('node:fs')
 
 function harness() {
-  const drive = { account: '', client: '', enabled: false, files: {}, previous: [] }
+  const drive = { folder: null, enabled: false, files: {}, previous: [] }
   const sent = []
-  const input = { value: '', focus() {} }
   const ctx = vm.createContext({
     window: {},
     db: { drive },
     selected: 'local1',
     send: (op, data) => sent.push(JSON.parse(JSON.stringify([op, data]))),
-    $: () => input,
+    mini: false,
+    modal: '',
+    $: () => null,
     toast: () => {},
     ico: () => '',
     date: String,
@@ -22,35 +23,35 @@ function harness() {
   })
   for (const name of ['panels', 'drive'])
     vm.runInContext(fs.readFileSync(require.resolve('../ui/' + name + '.js'), 'utf8'), ctx)
-  return { drive, input, sent, run: (s) => vm.runInContext(s, ctx) }
+  return { drive, sent, run: (s) => vm.runInContext(s, ctx) }
 }
-test('login requires a public client ID and enablement is separate', () => {
-  const { drive, input, sent, run } = harness()
-  assert.match(run('drivePane()'), /driveLogin/)
+test('local OneDrive detection and selection require an explicit enable action', () => {
+  const { drive, sent, run } = harness()
+  run('window.driveReport({folders:[]})')
+  assert.match(run('drivePane()'), /未检测到可用目录/)
+  assert.doesNotMatch(run('drivePane()'), /driveEnable|driveLogin|driveId|应用程序/)
+  run(
+    "window.driveReport({folders:[{id:'p',label:'个人',path:'D:/OneDrive/GameVault'},{id:'b',label:'工作',path:'D:/OneDrive - work/GameVault'}]})",
+  )
+  const html = run('drivePane()')
+  assert.equal(html.match(/driveEnable/g).length, 2)
+  assert.match(html, /OneDrive - work/)
   assert.equal(sent.length, 0)
-  input.value = 'incorrect'
-  run("driveAction('driveLogin')")
-  assert.equal(sent.length, 0)
-  input.value = '12345678-aaaa-1111-abcd-0123456789ab'
-  run("driveAction('driveLogin')")
-  assert.deepEqual(sent, [['drive', { op: 'login', client: input.value }]])
-  const html = run("driveStatus={busy:true,code:'EXAMPLE',message:'等待授权'};drivePane()")
-  assert.match(html, /EXAMPLE/)
-  assert.match(html, /driveCancel/)
-  drive.account = 'abc'
-  assert.match(run('driveStatus={};drivePane()'), /driveEnable/)
-  assert.equal(sent.length, 1)
-  run("driveAction('driveEnable')")
-  assert.deepEqual(sent.at(-1), ['drive', { op: 'enable' }])
+  run("driveAction('driveEnable','p')")
+  assert.deepEqual(sent, [['drive', { op: 'enable', folder: 'p' }]])
+  drive.folder = { id: 'p', label: '个人', path: 'D:/OneDrive/GameVault' }
   drive.enabled = true
   drive.previous.push({ label: '<div>', text: '</textarea><img>', at: 0 })
   assert.doesNotMatch(run('drivePane()'), /<img>/)
   run("driveAction('drivePause')")
   assert.deepEqual(sent.at(-1), ['drive', { op: 'pause' }])
+  run('window.driveReport({folders:[]})')
+  assert.doesNotMatch(run('drivePane()'), /driveSync|driveEnable/)
+  assert.match(run('drivePane()'), /目录不可用/)
 })
 test('cloud download is bound to a game and never sends a restore command', () => {
   const { drive, sent, run } = harness()
-  drive.account = 'abc'
+  drive.folder = { id: 'p' }
   drive.enabled = true
   drive.files.local1 = [{ name: 'file.bin', size: 20, stamp: 1000 }]
   assert.doesNotMatch(run("let g={id:'local1',backups:[]};driveArchive(g)"), /driveDownload/)

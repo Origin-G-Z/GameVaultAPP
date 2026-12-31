@@ -660,7 +660,7 @@ function archiveBody(g, dir) {
         ? ''
         : `<div class="archiveIntro">${vaultDrawing()}<div><div class="kicker"><i></i> SNAPSHOT　/　00</div><h3>创建第一份备份</h3><p>退出游戏后，保存当前目录的完整副本。<br>每次恢复前都会自动备份当时的存档。</p>${btn('saveFolder', 'folder', '查看存档文件')}</div></div>`
       : `<div class="sectionTitle"><h3>备份时间线</h3><small>${g.backups.length} 份</small></div>
- <div class="saveTimeline">${g.backups.map((b, i) => `<div class="snapshot"><i></i><span class="stamp">${clip(g.backups.length - i, 2)}</span><div><b>${b.downloaded ? 'OneDrive 下载' : b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><small>${date(b.stamp / 1000)}</small></div><div class="space"></div><code title="${esc(b.source)}">${bytesLabel(b.size)}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`).join('')}</div>`)
+ <div class="saveTimeline">${g.backups.map((b, i) => `<div class="snapshot"><i></i><span class="stamp">${clip(g.backups.length - i, 2)}</span><div><b>${b.downloaded ? 'OneDrive 导入' : b.safety ? '恢复前自动备份' : '手动备份'}${i === 0 ? '<em class="new">最新</em>' : ''}</b><small>${date(b.stamp / 1000)}</small></div><div class="space"></div><code title="${esc(b.source)}">${bytesLabel(b.size)}</code>${b.source === g.save ? btn('restore', 'time', '恢复', '', '', b.stamp) : '<small>原目录已变更</small>'}</div>`).join('')}</div>`)
   )
 }
 function albumBody(g, dir) {

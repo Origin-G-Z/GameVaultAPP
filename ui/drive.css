@@ -36,7 +36,6 @@
 .driveBanner p,
 .driveForm p,
 .driveBusy p,
-.driveForm small,
 .driveCount {
   margin: 0;
   color: #bbc3cc;
@@ -70,7 +69,6 @@
   border-radius: 6px;
   font-size: 14px;
 }
-.driveForm input,
 .driveOld textarea {
   display: block;
   margin: 9px 0;
@@ -85,11 +83,9 @@
     monospace;
   user-select: text;
 }
-.driveForm input:focus,
 .driveOld textarea:focus {
   border-color: var(--accent);
 }
-.driveForm .actions,
 .driveBusy .actions {
   display: flex;
   align-items: center;
@@ -97,28 +93,45 @@
   margin: 14px 0 0;
   flex-wrap: wrap;
 }
-.driveBusy code {
-  display: block;
-  margin: 12px 0 4px;
-  color: var(--accent);
-  font: 700 26px Consolas;
-  letter-spacing: 4px;
-  user-select: all;
-}
 .driveOld summary {
   cursor: pointer;
 }
-.driveHelp {
+.driveHead,
+.drivePath {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.driveHead {
+  margin-bottom: 10px;
+}
+.drivePath {
+  padding: 16px 0;
+  font-size: 14px;
+}
+.driveForm .drivePath {
+  border-top: 1px solid var(--panelLine);
   margin-top: 12px;
-  font-size: 12px;
-  color: #cfd6df;
+  padding-bottom: 0;
 }
-.driveHelp summary {
-  cursor: pointer;
+.drivePath > div {
+  min-width: 0;
 }
-.driveHelp p {
-  margin-top: 8px;
+.drivePath code {
+  display: block;
+  color: #b8c1c9;
+  user-select: text;
   overflow-wrap: anywhere;
+  margin-top: 6px;
+  font:
+    13px/1.5 Consolas,
+    monospace;
+}
+.drivePath button,
+.driveHead button {
+  font-size: 13px;
+  flex-shrink: 0;
 }
 .driveOld b {
   display: block;
