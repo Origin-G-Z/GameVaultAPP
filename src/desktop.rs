@@ -24,6 +24,11 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             include_bytes!("../ui/drive.js").to_vec(),
         )),
         "/drive.css" => Some(("text/css", include_bytes!("../ui/drive.css").to_vec())),
+        "/journal.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/journal.js").to_vec(),
+        )),
+        "/journal.css" => Some(("text/css", include_bytes!("../ui/journal.css").to_vec())),
         "/app.css" => Some(("text/css", include_bytes!("../ui/app.css").to_vec())),
         "/panels.css" => Some(("text/css", include_bytes!("../ui/panels.css").to_vec())),
         "/assistant.css" => Some(("text/css", include_bytes!("../ui/assistant.css").to_vec())),
@@ -257,6 +262,7 @@ pub fn run() -> Result<()> {
     let mut guide_game = String::new();
     let mut silent_sync = false;
     let mut updater = updates::Updater::default();
+    let mut catalog_busy = false;
     let mut note_dirty = false;
     let mut status_icon = tray::Tray::new(main.hwnd() as HWND, event_loop.create_proxy());
     status_icon.refresh(&shared.lock().unwrap(), false);
@@ -309,6 +315,22 @@ pub fn run() -> Result<()> {
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
                         "drive" if !small=>{let _=sender.as_ref().unwrap().send((false,v,None));}
+                        "lookupMetadata" if !small=>{
+                            let serial=v["serial"].as_u64().unwrap_or_default();
+                            let id=v["id"].as_str().unwrap_or_default();
+                            let app=catalog::steam_app(id,v["app"].as_str().unwrap_or_default());
+                            let valid=shared.lock().unwrap().games.iter().any(|g|g.id==id&&!g.hidden);
+                            if catalog_busy||!valid {
+                                fire(false,&format!("window.catalogResult({serial},null,'请稍候再试')"));
+                            }else{
+                                catalog_busy=true;
+                                let p=proxy.clone();
+                                thread::spawn(move||{
+                                    let result=app.and_then(catalog::fetch).map_err(|e|e.to_string());
+                                    let _=p.send_event(EventMsg::Catalog(serial,result));
+                                });
+                            }
+                        }
                         "noteDirty" if small=>note_dirty=v["dirty"]==true,
                         "checkUpdate" if !small=>{updater.check(false,&proxy);report(&updater)}
                         "downloadUpdate" if !small=>{updater.download(&proxy);report(&updater)}
@@ -544,6 +566,11 @@ pub fn run() -> Result<()> {
                 }
                 EventMsg::Update(event)=>{
                     if updater.receive(event){report(&updater)}
+                }
+                EventMsg::Catalog(serial,result)=>{
+                    catalog_busy=false;
+                    let (data,error)=match result{Ok(data)=>(json!(data),String::new()),Err(error)=>(Value::Null,error)};
+                    fire(false,&format!("window.catalogResult({serial},{data},{})",json!(error)))
                 }
                 EventMsg::Drive(status)=>fire(false,&format!("window.driveReport?.({status})")),
                 EventMsg::State(data) => {

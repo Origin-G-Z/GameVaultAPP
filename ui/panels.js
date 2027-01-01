@@ -265,6 +265,11 @@ function confirmAction(what, val) {
   }
 }
 function backPanel() {
+  if (modal === 'catalog') {
+    if (game(selected)) details(selected)
+    else hide()
+    return
+  }
   if (modal === 'profile' && studio?.back) {
     endReview()
     studio = null

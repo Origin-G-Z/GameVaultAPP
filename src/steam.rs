@@ -206,6 +206,8 @@ fn discard_unused(db: &mut Library) {
             || g.hidden
             || g.favorite
             || !g.note.is_empty()
+            || !g.status.is_empty()
+            || g.metadata.has_data()
             || !g.args.is_empty()
             || !g.save.as_os_str().is_empty()
             || !g.album.as_os_str().is_empty()

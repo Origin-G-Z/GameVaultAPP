@@ -85,6 +85,7 @@ function switchFilter(next, fromHero) {
   filter = next
   $('.librarySwitch').classList.toggle('favMode', !!filter)
   if (fromHero) {
+    progressFilter = '*'
     platform = ''
     query = ''
     steamMode = ''
@@ -442,15 +443,12 @@ function breakdown(total, leader, leaderTime, caption) {
  <strong>${esc(leader.name)}</strong></button>`
 }
 function weekBars(history) {
+  const today = localDay(new Date())
+  const totals = dailyTotals(history, plusDays(today, -6), plusDays(today, 1))
   const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date()
-    d.setDate(d.getDate() - 6 + i)
-    return { key: d.toDateString(), label: d.getMonth() + 1 + '/' + d.getDate(), seconds: 0 }
+    const d = plusDays(today, i - 6)
+    return { label: d.getMonth() + 1 + '/' + d.getDate(), seconds: totals.get(dayId(d))?.seconds || 0 }
   })
-  for (const record of history) {
-    const day = days.find((x) => x.key === new Date(record.start * 1000).toDateString())
-    if (day) day.seconds += record.seconds
-  }
   const peak = Math.max(1, ...days.map((d) => d.seconds))
   return `<div class="weekPlot" aria-label="近七天的游玩时长">${days.map((d) => `<div title="${d.label} · ${dur(d.seconds)}"><div class="barWell"><i class="weekFill" style="height:${(d.seconds / peak) * 100}%"></i></div><small>${d.label}</small></div>`).join('')}</div>`
 }
@@ -468,17 +466,19 @@ function historyPage(live = false) {
   start.setDate(start.getDate() - 6)
   const week = historyRange === 1,
     steam = historyRange === 2
+  const cutoff = start.getTime() / 1000
   const history = db.sessions
-    .filter((s) => !week || s.start >= start.getTime() / 1000)
+    .filter((s) => !week || s.start >= cutoff || s.start + s.seconds > cutoff)
     .sort((a, b) => b.start - a.start)
-  const total = history.reduce((a, s) => a + s.seconds, 0)
+  const counted = (s) => (week ? s.seconds - Math.max(0, cutoff - s.start) : s.seconds)
+  const total = history.reduce((a, s) => a + counted(s), 0)
   const synced = all()
     .filter((g) => g.in_library && g.steam_minutes != null)
     .sort((a, b) => b.steam_minutes - a.steam_minutes)
   const steamTotal = synced.reduce((a, g) => a + g.steam_minutes * 60, 0)
   const combined = playTotal()
   const ranks = new Map()
-  for (const s of history) ranks.set(s.id, (ranks.get(s.id) || 0) + s.seconds)
+  for (const s of history) ranks.set(s.id, (ranks.get(s.id) || 0) + counted(s))
   const weekly = [...ranks].sort((a, b) => b[1] - a[1])[0]
   const leader = week
     ? game(weekly?.[0])
@@ -506,6 +506,7 @@ function historyPage(live = false) {
   const cover = leader && value ? backdrop(leader) : '/aurora'
   // Keep the ranking, keyboard focus and artwork in place during timer ticks.
   if (live && $('.statHero')) {
+    if (Date.now() - lastHeatTick > 60000 && !$('#heatMap')?.contains(document.activeElement)) refreshHeat()
     const number = $('.bigNumber')
     number.title = dur(value)
     number.innerHTML = metricTime(value)
@@ -588,9 +589,10 @@ function historyPage(live = false) {
   page(
     overview +
       info +
+      (steam ? '' : `<section id="heatMap">${calendarBody()}</section>`) +
       ranking +
       rows +
-      `<p class="timeHint">累计时长按游戏去重，不重复相加。Steam 提供历史总时长，近 7 天仅统计本地记录。</p>`,
+      `<p class="timeHint">累计时长按游戏去重，不重复相加。热力图按实际记录的会话统计，不会分摊 Steam 累计时长。</p>`,
     tabs,
   )
 }

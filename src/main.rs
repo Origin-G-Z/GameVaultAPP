@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod appearance;
+mod catalog;
 mod desktop;
 mod drive;
 mod guides;
@@ -81,6 +82,8 @@ struct Game {
     banner: PathBuf,
     custom: PathBuf,
     favorite: bool,
+    status: String,
+    metadata: catalog::Metadata,
     favorite_rev: u64,
     note_rev: u64,
     hidden: bool,
@@ -483,6 +486,23 @@ impl Library {
                 self.change_timer(get("op"), v["seconds"].as_u64().unwrap_or_default(), now())?;
                 return Ok(String::new());
             }
+            "status" => {
+                let status = get("status");
+                ensure!(
+                    matches!(
+                        status,
+                        "" | "planned" | "playing" | "paused" | "done" | "perfect" | "dropped"
+                    ),
+                    "无效游戏状态"
+                );
+                self.game(id)?.status = status.into();
+                return Ok("已更新游戏状态".into());
+            }
+            "metadata" => {
+                let info = catalog::Metadata::from_input(id, &v["metadata"])?;
+                self.game(id)?.metadata = info;
+                return Ok("已保存游戏资料".into());
+            }
             "favorite" => {
                 let g = self.game(id)?;
                 g.favorite = !g.favorite;
@@ -644,6 +664,7 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Catalog(u64, Result<catalog::Metadata, String>),
     Drive(String),
     Update(updates::Event),
     Tray(tray::Action),

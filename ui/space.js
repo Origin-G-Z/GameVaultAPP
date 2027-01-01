@@ -140,6 +140,7 @@ function paintShowcase(rebuild = true) {
   const items = slides(),
     key = showcaseKey()
   slideIndex %= items.length
+  paintTheme()
   paintLibrary()
   if (section.hidden) return
   const g = game(featureID)
@@ -290,6 +291,15 @@ function drawStudio() {
   const control = personal
     ? `
  <label>玩家昵称<input id="player" maxlength="15" value="${esc(s.player)}"></label>
+ <label>动态主题<select id="themeMode">${[
+   ['fixed', '固定配色'],
+   ['clock', '跟随时间 · 光线与配色'],
+   ['art', '跟随大图 · 提取强调色'],
+ ]
+   .map(
+     ([value, name]) => `<option value="${value}" ${look.theme === value ? 'selected' : ''}>${name}</option>`,
+   )
+   .join('')}</select></label>
  <label>首页光线<select id="scene">${[
    ['day', '晴空'],
    ['dusk', '暮色'],
@@ -381,10 +391,12 @@ function reviewHome() {
   layer.classList.add('review')
   const section = $('.hero')
   section.hidden = false
-  section.className = 'hero ' + s.scene + (s.motion ? ' moving' : '')
+  section.className =
+    'hero ' +
+    themePaint(document.documentElement, s.look, s.accent, s.scene, photoURL(s.preview)) +
+    (s.motion ? ' moving' : '')
   $('.hero .intro').innerHTML = greeting(s.player.trim() || '玩家')
   $('#pager').textContent = photoName(s.preview)
-  document.documentElement.style.setProperty('--accent', s.accent)
   main.scrollTop = 0
   setPhoto($('.hero .view'), s.preview)
   paintLibrary(s.look, s.preview)
@@ -406,7 +418,10 @@ function previewStudio() {
   const banner = s.preview
   const paper = look.background === 'follow' ? banner : look.background
   const sample = $('.studio .sample')
-  sample.className = 'sample ' + s.scene + (s.pane === 'paper' ? ' showingPaper' : '')
+  sample.className =
+    'sample ' +
+    themePaint($('.studio'), look, s.accent, s.scene, photoURL(banner)) +
+    (s.pane === 'paper' ? ' showingPaper' : '')
   const bg = $('#samplePaper')
   bg.style.filter = 'brightness(' + look.brightness + '%) blur(' + look.blur / 2 + 'px)'
   bg.hidden = paper === 'none'
@@ -414,7 +429,8 @@ function previewStudio() {
   setPhoto($('#sampleHero'), banner)
   $('#sampleName').textContent = s.player || '玩家'
   $('#imageName').textContent = photoName(s.pane === 'paper' ? look.background : banner)
-  $('.studio').style.setProperty('--accent', s.accent)
+  if ($('#scene')) $('#scene').disabled = look.theme === 'clock'
+  for (const radio of $$('.studio input.color')) radio.disabled = look.theme !== 'fixed'
   const help = $('#slideHelp')
   if (help)
     help.textContent = look.rotate
@@ -472,6 +488,9 @@ function onStudioInput(el) {
       break
     case 'motion':
       s.motion = el.checked
+      break
+    case 'themeMode':
+      s.look.theme = el.value
       break
     case 'scene':
       s.scene = el.value
@@ -556,6 +575,7 @@ function studioAction(action, val) {
         Object.assign(s.look, { slides: Object.keys(landscapes), rotate: true, interval: 20 })
         s.preview = 'ridge'
       } else {
+        s.look.theme = 'fixed'
         Object.assign(s, { player: '玩家', motion: true, scene: 'day', accent: '#ffe52b' })
       }
       s.source = 'art'

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Appearance {
+    pub theme: String,
     pub slides: Vec<String>,
     pub background: String,
     pub brightness: u8,
@@ -14,6 +15,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            theme: "fixed".into(),
             slides: vec!["ridge".into(), "harbor".into(), "aurora".into()],
             background: "aurora".into(),
             brightness: 35,
@@ -74,6 +76,10 @@ impl Library {
                 && next.blur <= 24
                 && [10, 20, 30, 60, 120].contains(&next.interval),
             "壁纸参数超出范围"
+        );
+        ensure!(
+            matches!(next.theme.as_str(), "fixed" | "clock" | "art"),
+            "请选择有效主题"
         );
         let valid = |key: &str| {
             matches!(key, "ridge" | "harbor" | "aurora")
@@ -153,6 +159,13 @@ mod tests {
         db.apply_appearance(&v)?;
         assert_eq!(db.appearance.slides, ["ridge", "aurora"]);
         assert_eq!(db.appearance.background, "harbor");
+        assert_eq!(db.appearance.theme, "fixed");
+        v["appearance"]["theme"] = json!("art");
+        db.apply_appearance(&v)?;
+        assert_eq!(db.appearance.theme, "art");
+        v["appearance"]["theme"] = json!("invalid");
+        assert!(db.apply_appearance(&v).is_err());
+        v["appearance"]["theme"] = json!("clock");
         let saved = db.appearance.clone();
         v["appearance"]["background"] = json!("D:/not-picked.png");
         assert!(db.apply_appearance(&v).is_err());

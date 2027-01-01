@@ -1,0 +1,573 @@
+/* Shared light across the shelf, calendar and game details */
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffe52b;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:has(body:not(.minimalMotion)),
+  body:not(.minimalMotion) .immersive,
+  body:not(.minimalMotion) .studio {
+    transition: --accent 0.55s ease;
+  }
+}
+#menu:has([data-do='byProgress']) {
+  width: min(370px, 85vw);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: min(570px, 82vh);
+}
+#menu:has([data-do='byProgress']) :is(small, hr) {
+  grid-column: 1/-1;
+}
+#menu:has([data-do='byProgress']) button {
+  height: 32px;
+  justify-content: flex-start;
+}
+.progressMark,
+.rowState {
+  background: #0a0e13de;
+  color: var(--accent);
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: 1px;
+  border-left: 2px solid var(--accent);
+}
+.progressMark {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  z-index: 2;
+  pointer-events: none;
+}
+.rows .progressMark,
+.rowState {
+  display: none;
+}
+.rows .rowState {
+  display: inline-block;
+  margin: 3px 0 0;
+}
+.rows .caption:has(.rowState) {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  column-gap: 10px;
+}
+.rows .caption:has(.rowState) small {
+  grid-column: 1/-1;
+}
+.studioOptions :is(select, input):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Activity calendar */
+#heatMap {
+  --gap: clamp(2px, 0.27vw, 5px);
+  border: 1px solid #ffffff16;
+  border-radius: 8px;
+  margin: 20px 0 30px;
+  padding: 20px clamp(18px, 2.1vw, 35px) 14px;
+  background: linear-gradient(122deg, color-mix(in srgb, var(--accent) 4%, #1d2025), #1c1e22 64%);
+  overflow: hidden;
+  position: relative;
+}
+#heatMap::before,
+.immersive .dossier:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 46px;
+  height: 3px;
+  background: var(--accent);
+}
+.journalHeading,
+.heatNumbers,
+.heatDetail,
+.progressStrip,
+.dossierLine,
+.lookupBox,
+.catalogIntro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.journalHeading > b {
+  font-size: 17px;
+  letter-spacing: 0.5px;
+}
+.journalHeading > small {
+  font:
+    11px Consolas,
+    monospace;
+  letter-spacing: 1.8px;
+  color: #a9afb8;
+}
+.journalHeading :is(button, select) {
+  height: 32px;
+  max-width: 215px;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  background: #ffffff0b;
+  border: 1px solid #ffffff16;
+}
+.journalHeading :is(button, select):hover,
+.genreList button:hover {
+  color: var(--accent);
+  background: #ffffff14;
+}
+.journalHeading select option {
+  background: #23262b;
+  color: #eef1f4;
+}
+.heatNumbers {
+  margin: 15px 0;
+  color: #b5bbc4;
+  font-size: 13px;
+  gap: 6px;
+}
+.heatNumbers b {
+  font-size: 17px;
+  color: #fff;
+}
+.heatNumbers i {
+  display: block;
+  height: 12px;
+  width: 12px;
+  border-radius: 2px;
+}
+.heatPlane {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-rows: 21px auto;
+}
+.monthRow,
+.heatCells {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: var(--gap);
+}
+.monthRow {
+  grid-column: 2;
+  color: #afb4be;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.weekLabels {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #bfc4cb;
+  line-height: 1.1;
+}
+.heatCells {
+  grid-template-rows: repeat(7, clamp(10px, 1.1vw, 19px));
+  grid-auto-flow: column;
+}
+.heatCell {
+  height: 100%;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border-radius: 2px;
+  transition:
+    transform 0.16s,
+    background 0.18s;
+}
+#heatMap .level0 {
+  background: #ffffff10;
+}
+#heatMap .level1 {
+  background: color-mix(in srgb, var(--accent) 22%, #2a3034);
+}
+#heatMap .level2 {
+  background: color-mix(in srgb, var(--accent) 44%, #2a3034);
+}
+#heatMap .level3 {
+  background: color-mix(in srgb, var(--accent) 70%, #2a3034);
+}
+#heatMap .level4 {
+  background: var(--accent);
+}
+.heatCell:hover,
+.heatCell[aria-pressed='true'],
+.heatCell:focus-visible {
+  outline: 1.5px solid white;
+  outline-offset: 1px;
+  z-index: 1;
+}
+.heatCell:hover {
+  transform: scale(1.18);
+}
+.heatDetail {
+  margin-top: 17px;
+  border-top: 1px solid #ffffff12;
+  padding-top: 12px;
+  min-height: 44px;
+  flex-wrap: wrap;
+}
+.heatDetail span {
+  font:
+    13px Consolas,
+    monospace;
+  color: #d0d4d9;
+  margin-right: 6px;
+}
+.heatDetail b {
+  color: var(--accent);
+  font-family: 'Microsoft YaHei UI', sans-serif;
+}
+.heatDetail button {
+  max-width: 330px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  background: #ffffff0c;
+  height: 30px;
+  font-size: 12px;
+}
+.heatDetail button:hover {
+  color: var(--accent);
+}
+
+/* Full width landscape, rails and shortcuts */
+.dialog.wide.immersive {
+  width: min(1140px, 95vw);
+  max-height: 94vh;
+  background: #171a1f;
+  border: 1px solid #ffffff2b;
+  box-shadow: 0 38px 115px #000a;
+  border-radius: 10px;
+  --inset: clamp(22px, 3.1vw, 52px);
+  scrollbar-gutter: stable;
+}
+.immersive .gameScene {
+  position: relative;
+  overflow: hidden;
+  min-height: 255px;
+  height: clamp(255px, 38vh, 455px);
+  padding: 62px var(--inset) 16px;
+  background-image:
+    linear-gradient(0deg, #171a1f 0%, #171a1f83 43%, #11151a26 85%, #090c1480),
+    linear-gradient(90deg, #0a0d15a8, transparent 80%), var(--picture), url(/ridge);
+}
+.immersive .sceneFrame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(
+    circle at 75% 88%,
+    color-mix(in srgb, var(--accent) 12%, transparent),
+    transparent 52%
+  );
+}
+.sceneFrame:before {
+  content: '';
+  position: absolute;
+  right: 22px;
+  top: 75px;
+  width: 10px;
+  height: 64px;
+  background: repeating-linear-gradient(0deg, #fff7 0 1px, transparent 1px 7px);
+}
+.immersive .switcher {
+  left: var(--inset);
+}
+.immersive .title {
+  pointer-events: none;
+}
+.immersive .title button {
+  pointer-events: auto;
+}
+.immersive .largeCover {
+  width: clamp(94px, 16vh, 185px);
+  border-radius: 5px;
+  outline: 1px solid #ffffff38;
+  overflow: hidden;
+}
+.immersive .gameHeading {
+  flex: 1;
+}
+.immersive .gameHeading h3 {
+  font-size: clamp(26px, 3.15vw, 52px);
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  font-weight: 800;
+  color: white;
+}
+.sceneTotal {
+  color: #d3d7df;
+  font-size: 12px;
+  letter-spacing: 1px;
+  margin-top: 13px;
+}
+.sceneTotal strong {
+  font-size: 16px;
+  letter-spacing: 0;
+  color: var(--accent);
+  margin-right: 7px;
+}
+.sceneReel {
+  position: absolute;
+  top: 18px;
+  right: 85px;
+  display: flex;
+  gap: 7px;
+}
+.sceneReel button {
+  width: 52px;
+  height: 33px;
+  overflow: hidden;
+  padding: 0;
+  opacity: 0.72;
+  outline: 1px solid #ffffff38;
+}
+.sceneReel button[aria-pressed='true'],
+.sceneReel button:hover {
+  outline: 2px solid var(--accent);
+  opacity: 1;
+}
+.sceneReel img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.immersive .detail {
+  padding: 0 var(--inset) 20px;
+}
+.immersive .detail > .actions {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.immersive .detail > .actions:first-child {
+  margin: 9px 0;
+}
+.immersive .detail > .actions:first-child .primary {
+  height: 45px;
+  min-width: 173px;
+  clip-path: polygon(0 0, 100% 0, 100% 74%, 94% 100%, 0 100%);
+}
+.progressStrip {
+  margin-top: 17px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.progressStrip b {
+  margin-right: 12px;
+  font-size: 13px;
+  color: #b1b7c2;
+  font-weight: 500;
+}
+.progressStrip button {
+  height: 31px;
+  padding: 0 13px;
+  font-size: 13px;
+  color: #c3c8d0;
+  background: #ffffff09;
+  border: 1px solid #ffffff12;
+}
+.progressStrip button:hover {
+  background: #ffffff15;
+}
+.progressStrip button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent);
+}
+.immersive .miniStats {
+  margin: 19px 0;
+  padding: 15px 0;
+}
+.immersive .miniStats strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dossier {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 1px;
+  background: #34383d;
+  position: relative;
+  margin: 0 0 16px;
+  border-radius: 4px;
+}
+.dossier section {
+  padding: 16px 20px 19px;
+  background: #202328;
+  min-width: 0;
+}
+.dossier .journalHeading {
+  margin-bottom: 9px;
+}
+.dossier .journalHeading b {
+  font-size: 15px;
+}
+.dossier section p {
+  color: #b8bec8;
+  white-space: pre-line;
+  user-select: text;
+}
+.dossierLine {
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 6px 0;
+  align-items: baseline;
+}
+.dossierLine span {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.dossierLine small {
+  flex: none;
+}
+.genreList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.genreList:empty {
+  display: none;
+}
+.genreList button {
+  height: 24px;
+  padding: 0 8px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 12px;
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.logExcerpt {
+  margin-top: 10px;
+  border-left: 2px solid var(--accent);
+  padding: 0 12px;
+  max-height: 100px;
+  overflow: auto;
+}
+.synopsis {
+  max-height: 145px;
+  overflow: auto;
+  margin: 0 0 7px;
+}
+.immersive .links {
+  margin-top: 12px;
+}
+.dialog.catalogEditor {
+  width: min(680px, 94vw);
+  padding: 22px 28px;
+}
+.catalogIntro {
+  background: linear-gradient(110deg, #ffffff0d, transparent);
+  gap: 16px;
+  margin-bottom: 15px;
+}
+.catalogIntro .art {
+  width: 50px;
+  flex: none;
+}
+.catalogIntro h3 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.catalogIntro small {
+  color: var(--accent);
+  letter-spacing: 1px;
+}
+.lookupBox {
+  align-items: end;
+}
+.lookupBox label {
+  flex: 1;
+}
+.catalogEditor label {
+  font-size: 13px;
+  color: #c2c8d2;
+}
+.catalogEditor :is(input, select, textarea) {
+  display: block;
+  padding: 8px 11px;
+  min-width: 0;
+  width: 100%;
+  margin-top: 5px;
+  background: #15171a;
+  border: 1px solid #44484d;
+  border-radius: 4px;
+  color: #fff;
+  user-select: text;
+}
+.catalogEditor input:read-only {
+  color: #a7afbb;
+}
+.catalogEditor textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+.catalogEditor :is(input, select, textarea):focus {
+  border-color: var(--accent);
+}
+.catalogFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+.catalogFields label:has(textarea) {
+  grid-column: 1/-1;
+  order: 2;
+}
+#catalogHint {
+  font-size: 12px;
+  margin: 6px 0 14px;
+}
+.catalogEditor .actions {
+  position: sticky;
+  bottom: -12px;
+  padding: 13px 0 16px;
+  background: #202226;
+  border-top: 1px solid #ffffff18;
+}
+.dialog.catalogEditor {
+  scroll-padding-bottom: 78px;
+  padding-bottom: 12px;
+}
+@media (max-height: 660px) {
+  .immersive .gameScene {
+    height: 226px;
+    min-height: 226px;
+  }
+  .immersive .gameHeading h3 {
+    font-size: 26px;
+  }
+  .immersive .detail > .actions:first-child {
+    margin-top: 0;
+  }
+  .progressStrip {
+    margin-top: 10px;
+  }
+}
+@media (max-width: 880px) {
+  .dossier {
+    grid-template-columns: 1fr;
+  }
+  .journalHeading > small {
+    display: none;
+  }
+  .progressStrip button {
+    padding-inline: 9px;
+  }
+  .heatNumbers {
+    font-size: 12px;
+  }
+  .journalHeading select {
+    max-width: 155px;
+  }
+}

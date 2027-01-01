@@ -20,7 +20,9 @@ function setup() {
     steam_last: 0,
   }))
   const context = vm.createContext({
-    send:noop,
+    document: { addEventListener: noop },
+    setInterval: noop,
+    send: noop,
     game: (id) => games.find((g) => g.id === id),
     db: { games, global_note: '通用内容' },
     selected: 'steam730',
@@ -36,6 +38,7 @@ function setup() {
   context.window = {}
   const run = (s) => vm.runInContext(s, context)
   const app = read('app')
+  run(read('journal'))
   run(app.slice(app.indexOf('function matches('), app.indexOf('function games()')))
   run(read('assistant'))
   run('helperCard=()=>{};updateGuideView=()=>{}')
