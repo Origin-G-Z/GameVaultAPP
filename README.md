@@ -4,7 +4,7 @@
 
 ## 安装与升级
 
-- 本次更新仅提供 1.0.0 独立 EXE。旧版用户请先在托盘或设置中退出 GameVault，再启动项目根目录的 `GameVault.exe`。现有 `dist` 目录中的 MSI 均为旧版本。
+- 在 [最新版下载页](https://github.com/Origin-G-Z/GameVaultAPP/releases/latest) 选择 Windows x64 独立 EXE，或在提供 MSI 时选择安装版。旧版用户请先在托盘或设置中完全退出 GameVault，再启动新版或安装升级。
 - 无需安装也可直接运行项目根目录的 `GameVault.exe`。两种方式使用同一份本机游戏库，卸载程序保留个人设置、账号绑定和存档备份。如需清除保存的 Steam 密钥，请在卸载前解除 Steam 绑定。
 - 分享时只发送 MSI 或独立 EXE。安装包不包含个人游戏数据、用户图片、存档或 Steam 密钥。
 
@@ -71,11 +71,26 @@ GameVault 将收藏、助手笔记、游玩记录和存档备份写入所选 One
 - 程序校验 GitHub 提供的 SHA-256、文件大小、Windows x64 架构、产品名和版本。校验无法通过时不会安装。校验依赖 GitHub 发布账号和服务的可信度，程序没有独立的代码签名。
 - 自动替换需要 EXE 所在目录可写。安装时会在原目录保留 `GameVault-旧版本号-时间戳.previous.exe`。替换或创建新进程失败时尝试恢复旧程序。如果新版启动后异常退出，可在彻底退出后手动恢复备份。个人资料与游戏存档不参与替换。
 
-### 发布供应用检测的新版本
+### 用 GitHub Actions 发版
 
-1. 在 `Cargo.toml` 中递增版本并更新 `Cargo.lock`，使用本项目的 Windows x64 发布构建。确保 Windows SDK 的 `rc.exe` 可用，文件属性中的产品名为 GameVault 且版本与发布标签一致。
-2. 在目标仓库创建正式 Release，使用 `v主版本.次版本.修订号` 标签，写入更新说明并设为 Latest。仅推送 Git 提交或标签不会触发更新。
-3. 上传 x64 独立程序，文件名使用 `GameVault.exe` 或 `GameVault-版本号-x64.exe`，例如 `GameVault-1.0.0-x64.exe`。附件需不超过 96 MiB 且 GitHub 提供 SHA-256 摘要。附件不符合条件时，客户端只提供发布页链接。
+在 [GameVault Windows Release](https://github.com/Origin-G-Z/GameVaultAPP/actions/workflows/release.yml) 点 **Run workflow** 可手动试跑。试跑只生成构建产物，在运行详情的 Artifacts 下载，保留 14 天。普通分支推送不会发布。工作流使用 GitHub 自动提供的令牌，无需设置个人密钥。
+
+以发布 `1.0.1` 为例，请把示例版本换成实际的新版本。
+
+1. 将 `Cargo.toml` 里的 `[package]` 版本改为 `1.0.1`。运行 `cargo check` 更新 `Cargo.lock`。可选写入 `release-notes/v1.0.1.md`，未提供时由 GitHub 自动生成更新说明。
+2. 将版本文件、更新说明和本次代码一起提交并推送到 `main`。确认当前提交就是要发布的版本。在项目目录执行以下命令。
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+3. 打开上面的 Actions 页面查看进度。工作流先检查标签与两个 Cargo 文件，再运行 Python、Node.js 和 Rust 测试，构建 Windows x64 EXE 和 MSI，生成 `SHA256SUMS.txt`。生成的独立程序必须包含正确的产品名、版本资源和 x64 标识，且不超过 96 MiB。
+4. 发布任务会核对远程标签的提交，在草稿中上传三个文件，逐一比对 GitHub 返回的 SHA-256 和大小，再将正式版设为 Latest。旧版客户端可以通过「设置 → 软件更新」检查更新。
+
+工作流拒绝覆盖已发布的版本、修改无关草稿或将 Latest 降级。网络中断时可用 **Re-run failed jobs** 重跑发布任务，复用同一次构建的附件。若草稿有冲突或摘要不符，请先在 Releases 页检查草稿。已发布版本有误时应递增修订号，避免移动旧标签。
+
+如果需要本地复现，在配置好 Rust MSVC、Windows SDK、Node.js 24 和 64 位 Python 3.12 后，用 PowerShell 7.4 或更高版本运行 `./packaging/build_release.ps1`。产物保存在 `dist`，本地构建不会访问 GitHub 发布接口。
 
 ## 后台计时
 
