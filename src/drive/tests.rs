@@ -63,7 +63,7 @@ fn two_devices_merge_sessions_notes_and_tombstones() -> Result<()> {
     g.favorite = true;
     g.note = "进度 B".into();
     g.note_rev = 10;
-    a.global_note = "全局".into();
+    a.prefs.global_note = "全局".into();
     a.sessions.push(Session {
         id: g.id.clone(),
         process: "private.exe".into(),

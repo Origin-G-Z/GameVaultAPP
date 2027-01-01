@@ -1287,3 +1287,8 @@ button.yes svg {
     animation: none;
   }
 }
+.loadSessions {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 4px;
+}

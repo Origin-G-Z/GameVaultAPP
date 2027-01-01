@@ -143,6 +143,9 @@ impl Drop for Service {
     }
 }
 impl Service {
+    pub fn busy(&self) -> bool {
+        self.active.is_some()
+    }
     pub fn new(root: &Path, proxy: &Proxy) -> Self {
         Self {
             root: root.into(),

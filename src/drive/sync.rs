@@ -193,11 +193,11 @@ impl Changes {
             }
         }
         merge_note(
-            &mut db.global_note,
-            &mut db.drive.global_rev,
+            &mut db.prefs.global_note,
+            &mut db.prefs.drive.global_rev,
             global,
             "通用笔记",
-            &mut db.drive.previous,
+            &mut db.prefs.drive.previous,
         );
         for (k, r) in records {
             let Some(i) = find(&k) else { continue };
@@ -210,7 +210,7 @@ impl Changes {
                 &mut g.note_rev,
                 r.note,
                 &g.name,
-                &mut db.drive.previous,
+                &mut db.prefs.drive.previous,
             );
         }
         for (id, stamp, file) in self.receipts {

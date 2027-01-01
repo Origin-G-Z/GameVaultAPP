@@ -772,6 +772,51 @@ window.pad = (b) => {
   else if (b & 32768) job('favorite', { id: gs[focusIndex].id })
 }
 let oldStructure = ''
+function updateHomeCounters() {
+  if (db.track) {
+    if (featureID && game(featureID)?.running && $('.hero .gameInfo'))
+      $('.hero .gameInfo').textContent = '正在运行　·　累计 ' + dur(playTime(game(featureID)))
+    const n = $('.stats button:last-child')
+    if (n) n.innerHTML = ico('clock') + totalLabel()
+    $$('.card.active small span').forEach(
+      (e) => (e.textContent = sessionLabel(e.closest('.card').dataset.id)),
+    )
+    const last = $('#resume .last')
+    if (last && game(last.dataset.val)?.running)
+      last.querySelector('small').textContent = sessionLabel(last.dataset.val)
+  }
+}
+
+let statsRefresh = 0
+window.timeDelta = (changes) => {
+  if (!db) return
+  for (const [gameIndex, seq, id, total, elapsed] of changes) {
+    const g = db.games[gameIndex],
+      session = db.sessions[seq]
+    if (!g?.running || g.id !== id || session?.id !== id) continue
+    g.seconds = total
+    session.seconds = elapsed
+    if (mini || padMode) continue
+    if (modal === 'details' && selected === id) {
+      $('#detailTime').textContent = dur(total)
+      $('#detailTotal').textContent = dur(playTime(g))
+    }
+    if (tab === 1) {
+      const row = $('.record[data-session="' + seq + '"] strong')
+      if (row) row.textContent = dur(elapsed)
+    }
+  }
+  if (mini || padMode) return
+  if (tab === 0) updateHomeCounters()
+  else if (
+    tab === 1 &&
+    historyRange !== 2 &&
+    (db.sessions.length < 500 || Date.now() - statsRefresh >= 10000)
+  ) {
+    statsRefresh = Date.now()
+    historyPage(true)
+  }
+}
 window.update = (state, failed) => {
   const driveChanged =
     db?.drive?.synced !== state.drive?.synced ||
@@ -786,7 +831,7 @@ window.update = (state, failed) => {
   const catalogChanged = JSON.stringify(previousGame?.metadata) !== JSON.stringify(updatedGame?.metadata)
   const noteChanged = previousGame?.note !== updatedGame?.note
   const steamChanged = JSON.stringify(db?.steam) !== JSON.stringify(state.steam)
-  const updateOptionChanged = db?.auto_update !== state.auto_update
+  const updateOptionChanged = db?.auto_update !== state.auto_update || db?.auto_install !== state.auto_install
   if (
     !mini &&
     db?.track &&
@@ -891,20 +936,7 @@ window.update = (state, failed) => {
       const g = game(button.dataset.val)
       if (g && !g.save) button.querySelector('small').innerHTML = saveStatus(g)
     }
-  } else if (tab === 0 && !padMode) {
-    if (db.track) {
-      if (featureID && game(featureID)?.running && $('.hero .gameInfo'))
-        $('.hero .gameInfo').textContent = '正在运行　·　累计 ' + dur(playTime(game(featureID)))
-      const n = $('.stats button:last-child')
-      if (n) n.innerHTML = ico('clock') + totalLabel()
-      $$('.card.active small span').forEach(
-        (e) => (e.textContent = sessionLabel(e.closest('.card').dataset.id)),
-      )
-      const last = $('#resume .last')
-      if (last && game(last.dataset.val)?.running)
-        last.querySelector('small').textContent = sessionLabel(last.dataset.val)
-    }
-  }
+  } else if (tab === 0 && !padMode) updateHomeCounters()
   if (modal === 'draw' && drawState?.done && (!game(drawState.pick.id) || game(drawState.pick.id).running))
     hide()
   if (modal === 'details' && !game(selected)) {
@@ -933,6 +965,19 @@ function act(action, val, anchor) {
   if (!mini && journalAction(action, val)) return
   if (drawAction(action) || spaceAction(action, val)) return
   switch (action) {
+    case 'moreHistory': {
+      const top = main.scrollTop
+      historyLimit += 100
+      historyPage()
+      main.scrollTop = top
+      break
+    }
+    case 'backupLibrary':
+      job('backupLibrary')
+      break
+    case 'autoInstall':
+      job('autoInstall', { on: !db.auto_install })
+      break
     case 'autoUpdate':
       job('autoUpdate', { on: !db.auto_update })
       break
@@ -1055,6 +1100,7 @@ function act(action, val, anchor) {
     case 'range':
       if (historyRange === Number(val)) return
       const from = $('.timeSwitch .on')?.getBoundingClientRect()
+      historyLimit = 100
       historyRange = Number(val)
       historyPage()
       main.scrollTop = 0

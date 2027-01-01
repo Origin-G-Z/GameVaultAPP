@@ -107,12 +107,28 @@ fn view(
     } else {
         "http://vault.localhost/"
     };
+    // Large libraries can request hundreds of thumbnails in a single frame.
+    // Keep the outstanding file reads bounded and off the event loop.
+    let (assets, requests) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+    let queue = Arc::new(Mutex::new(requests));
+    for _ in 0..if mini { 1 } else { 3 } {
+        let queue = queue.clone();
+        thread::spawn(move || {
+            loop {
+                let task = queue.lock().unwrap().recv();
+                match task {
+                    Ok(load) => load(),
+                    Err(_) => break,
+                }
+            }
+        });
+    }
     Ok(WebViewBuilder::new_with_web_context(ctx)
         .with_background_color((23, 24, 26, 255))
         .with_devtools(false)
         .with_asynchronous_custom_protocol("vault".into(), move |_, req, res| {
             let db = shared.clone();
-            thread::spawn(move || res.respond(asset(req.uri().path(), &db)));
+            let _ = assets.send(Box::new(move || res.respond(asset(req.uri().path(), &db))));
         })
         .with_navigation_handler(move |target| target == url || target == "about:blank")
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -253,6 +269,8 @@ pub fn run() -> Result<()> {
     let mut started = false;
     let mut busy = 0usize;
     let mut quitting = false;
+    let mut flushing = false;
+    let mut restart_update = false;
     let mut steam_serial = 0u64;
     let mut steam_cancel: Option<Arc<AtomicBool>> = None;
     let proxy = event_loop.create_proxy();
@@ -267,7 +285,7 @@ pub fn run() -> Result<()> {
     let mut status_icon = tray::Tray::new(main.hwnd() as HWND, event_loop.create_proxy());
     status_icon.refresh(&shared.lock().unwrap(), false);
     event_loop.run(move |event, _, control| {
-        *control = ControlFlow::Wait;
+        *control = updater.wake_at().map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         let _keep = &ctx;
         let fire = |small: bool, script: &str| {
             let _ = if small { &mini_view } else { &main_view }.evaluate_script(script);
@@ -311,6 +329,7 @@ pub fn run() -> Result<()> {
             } if window_id == main.id() => pad_on.store(f && pad, Ordering::Relaxed),
             Event::UserEvent(m) => match m {
                 EventMsg::Command(small, v) => {
+                    if flushing{return}
                     let w = if small { &mini } else { &main };
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
@@ -341,7 +360,7 @@ pub fn run() -> Result<()> {
                         "restartUpdate" if !small=>{
                             let idle=busy==0&&!note_dirty&&steam_cancel.is_none()&&!quitting&&
                                 !shared.lock().unwrap().games.iter().any(|g|!g.running.is_empty());
-                            if updater.install(idle){quitting=true}
+                            if updater.can_install(idle){restart_update=true;quitting=true}
                             else{report(&updater)}
                         }
                         "guideSearch"=>{
@@ -454,7 +473,9 @@ pub fn run() -> Result<()> {
                             }
                             if !started && !small {
                                 started = true;
-                                updater.set_enabled(shared.lock().unwrap().auto_update,&proxy);
+                                let db=shared.lock().unwrap();
+                                updater.configure(db.auto_update,db.auto_install,&proxy);
+                                drop(db);
                                 busy += 1;
                                 let _ = sender.as_ref().unwrap().send((
                                     false,
@@ -534,6 +555,7 @@ pub fn run() -> Result<()> {
                     )
                 }
                 EventMsg::Steam(serial, result) => {
+                    if flushing{steam_cancel=None;return}
                     if serial != steam_serial {
                         return;
                     }
@@ -565,7 +587,52 @@ pub fn run() -> Result<()> {
                     }
                 }
                 EventMsg::Update(event)=>{
-                    if updater.receive(event){report(&updater)}
+                    if updater.receive(event){
+                        updater.after_check(&proxy);
+                        report(&updater)
+                    }
+                }
+                EventMsg::Tick(data)=>{
+                    let js=format!("window.timeDelta?.({data})");
+                    if main_ready {fire(false,&js)}
+                    if mini_ready {fire(true,&js)}
+                }
+                EventMsg::Warning(message)=>fire(false,&format!("window.toast?.({})",json!(message))),
+                EventMsg::Flushed(result,reply)=>{
+                    let mut exit=true;
+                    let manual=restart_update;
+                    match result{
+                        Err(message)=>{
+                            let choice=rfd::MessageDialog::new().set_title("未能保存游戏库")
+                                .set_level(rfd::MessageLevel::Error)
+                                .set_description(format!("{message}\n请检查磁盘空间和文件占用。继续退出可能丢失最近的计时，本次不会安装更新。"))
+                                .set_buttons(rfd::MessageButtons::OkCancelCustom("返回 GameVault".into(),"仍然退出".into())).show();
+                            exit=choice==rfd::MessageDialogResult::Custom("仍然退出".into());
+                        }
+                        Ok(idle)=>{
+                            let safe=idle&&!note_dirty&&steam_cancel.is_none()&&busy==0;
+                            let auto=updater.should_install()&&shared.lock().unwrap().auto_install;
+                            if manual || (auto&&safe){
+                                if !updater.can_install(safe)||!updater.install(manual){
+                                    exit=false;
+                                    report(&updater);
+                                    fire(false,"window.settings?.('updates')");
+                                }
+                            }
+                        }
+                    }
+                    let _=reply.send(exit);
+                    if exit{
+                        status_icon.remove();
+                        sender.take();
+                        if let Some(h)=work.take(){let _=h.join();}
+                        *control=ControlFlow::Exit;
+                        return;
+                    }
+                    flushing=false;
+                    quitting=false;
+                    restart_update=false;
+                    restore();
                 }
                 EventMsg::Catalog(serial,result)=>{
                     catalog_busy=false;
@@ -577,9 +644,9 @@ pub fn run() -> Result<()> {
                     let available=status_icon.refresh(&shared.lock().unwrap(),false);
                     if !available&&!main.is_visible()&&!quitting {restore()}
                     broadcast(&data);
-                    let enabled=shared.lock().unwrap().auto_update;
-                    if started&&enabled!=updater.enabled{
-                        updater.set_enabled(enabled,&proxy);
+                    let (enabled,install)={let db=shared.lock().unwrap();(db.auto_update,db.auto_install)};
+                    if started&&(enabled!=updater.enabled||install!=updater.on_exit){
+                        updater.configure(enabled,install,&proxy);
                         report(&updater)
                     }
                 }
@@ -621,17 +688,21 @@ pub fn run() -> Result<()> {
                 else{main.set_minimized(true)}
             }
         }
-        if quitting {
+        if quitting && !flushing {
             if busy == 0 {
-                status_icon.remove();
-                sender.take();
-                if let Some(h) = work.take() {
-                    let _ = h.join();
+                flushing=true;
+                if sender.as_ref().unwrap().send((false,json!({"action":"#flushExit"}),None)).is_err(){
+                    rfd::MessageDialog::new().set_title("游戏库后台线程已停止").set_description("无法确认最后一次保存。本次不会安装更新，请重新启动程序检查游戏库。").show();
+                    status_icon.remove();
+                    *control=ControlFlow::Exit;
                 }
-                *control = ControlFlow::Exit;
             } else {
                 fire(false, "window.toast('正在完成文件操作，完成后将自动退出')")
             }
+        }
+        if started&&!quitting{
+            if updater.due_now(){updater.check(true,&proxy);report(&updater);}
+            if let Some(deadline)=updater.wake_at(){*control=ControlFlow::WaitUntil(deadline)}
         }
     })
 }

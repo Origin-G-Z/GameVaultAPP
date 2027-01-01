@@ -10,6 +10,7 @@ mod scan;
 mod steam;
 mod steam_cache;
 mod steam_net;
+mod storage;
 mod system;
 mod tray;
 mod updates;
@@ -161,7 +162,7 @@ impl Game {
         Ok(())
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Session {
     #[serde(default)]
     remote: String,
@@ -172,7 +173,7 @@ struct Session {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-struct Library {
+struct Preferences {
     drive: drive::State,
     steam: steam::Account,
     player: String,
@@ -180,8 +181,7 @@ struct Library {
     background: bool,
     auto_guides: bool,
     auto_update: bool,
-    games: Vec<Game>,
-    sessions: Vec<Session>,
+    auto_install: bool,
     wall: PathBuf,
     appearance: appearance::Appearance,
     gallery: appearance::Gallery,
@@ -193,7 +193,7 @@ struct Library {
     alarm_paused: u64,
     global_note: String,
 }
-impl Default for Library {
+impl Default for Preferences {
     fn default() -> Self {
         Self {
             drive: Default::default(),
@@ -203,8 +203,7 @@ impl Default for Library {
             background: true,
             auto_guides: true,
             auto_update: false,
-            games: vec![],
-            sessions: vec![],
+            auto_install: false,
             wall: PathBuf::new(),
             appearance: Default::default(),
             gallery: Default::default(),
@@ -216,6 +215,27 @@ impl Default for Library {
             alarm_paused: 0,
             global_note: String::new(),
         }
+    }
+}
+// Keep the WebView and legacy JSON wire format flat. Persist preferences
+// separately so an ordinary settings write never serializes the session list.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Library {
+    #[serde(flatten)]
+    prefs: Preferences,
+    games: Vec<Game>,
+    sessions: Vec<Session>,
+}
+impl std::ops::Deref for Library {
+    type Target = Preferences;
+    fn deref(&self) -> &Preferences {
+        &self.prefs
+    }
+}
+impl std::ops::DerefMut for Library {
+    fn deref_mut(&mut self) -> &mut Preferences {
+        &mut self.prefs
     }
 }
 impl Library {
@@ -251,13 +271,13 @@ impl Library {
         Ok(())
     }
     fn load(root: &Path) -> Result<Self> {
-        let p = root.join("library.json");
-        if !p.exists() {
-            return Ok(Self::default());
-        }
-        let mut db: Self =
-            serde_json::from_slice(&fs::read(p)?).context("游戏库数据损坏，已保留原文件")?;
+        storage::load(root)
+    }
+    fn prepare(mut db: Self) -> Result<Self> {
         db.migrate_wall();
+        if !db.auto_update {
+            db.auto_install = false;
+        }
         db.drive.migrate();
         for g in &mut db.games {
             g.reconcile_time();
@@ -271,25 +291,26 @@ impl Library {
         Ok(db)
     }
     fn save(&self, root: &Path) -> Result<()> {
-        use std::io::Write;
-        let tmp = root.join("library.tmp");
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&serde_json::to_vec_pretty(self)?)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(tmp, root.join("library.json"))?;
-        Ok(())
+        storage::save(root, self)
     }
     fn merge(&mut self, games: Vec<Game>) -> usize {
         let before = self.games.len();
+        let mut positions: HashMap<_, _> = self
+            .games
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.id.clone(), i))
+            .collect();
         for new in games {
-            if let Some(old) = self.games.iter_mut().find(|g| g.id == new.id) {
+            if let Some(&index) = positions.get(&new.id) {
+                let old = &mut self.games[index];
                 old.dir = new.dir;
                 old.exe = new.exe;
                 old.cover = new.cover;
                 old.banner = new.banner;
                 old.last = old.last.max(new.last);
             } else {
+                positions.insert(new.id.clone(), self.games.len());
                 self.games.push(new)
             }
         }
@@ -418,10 +439,23 @@ impl Library {
             }
             "autoUpdate" => {
                 self.auto_update = v["on"] == true;
+                if !self.auto_update {
+                    self.auto_install = false;
+                }
                 return Ok(if self.auto_update {
                     "已开启启动时检查更新"
                 } else {
                     "已关闭启动时检查更新"
+                }
+                .into());
+            }
+            "autoInstall" => {
+                ensure!(self.auto_update, "请先开启自动检查更新");
+                self.auto_install = v["on"] == true;
+                return Ok(if self.auto_install {
+                    "已开启自动下载和退出时安装"
+                } else {
+                    "已恢复手动安装"
                 }
                 .into());
             }
@@ -617,6 +651,16 @@ impl Library {
             active.clear();
             return false;
         }
+        if active.is_empty()
+            && !self.games.iter().any(|g| {
+                !g.hidden
+                    && (!g.dir.as_os_str().is_empty()
+                        || !g.watch.as_os_str().is_empty()
+                        || !g.exe.as_os_str().is_empty())
+            })
+        {
+            return false;
+        }
         let paths = system::ProcessIndex::new(processes());
         let mut changed = false;
         for g in &mut self.games {
@@ -631,8 +675,8 @@ impl Library {
                 && let Some(&index) = active.get(&g.id)
                 && elapsed < 10
             {
-                self.sessions[index].seconds += elapsed;
-                g.seconds += elapsed;
+                self.sessions[index].seconds = self.sessions[index].seconds.saturating_add(elapsed);
+                g.seconds = g.seconds.saturating_add(elapsed);
             }
             if let Some(p) = p {
                 let proc = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -674,6 +718,9 @@ enum EventMsg {
     Candidates(String, u64, String, String),
     Command(bool, Value),
     State(String),
+    Tick(String),
+    Warning(String),
+    Flushed(Result<bool, String>, mpsc::Sender<bool>),
     Toast(bool, String),
     Toggle,
     HotkeyFailed,
@@ -683,15 +730,67 @@ enum EventMsg {
 type Proxy = EventLoopProxy<EventMsg>;
 type Shared = Arc<Mutex<Library>>;
 type Job = (bool, Value, Option<PathBuf>);
+// Session indices are stable until history is cleared. Structural changes
+// always broadcast a full snapshot before we resume sending absolute counters.
+fn counter_patch(
+    db: &Library,
+    mirror: &mut Library,
+    active: &HashMap<String, usize>,
+) -> Option<String> {
+    let mut changes = Vec::with_capacity(active.len());
+    for (i, g) in db.games.iter().enumerate() {
+        let Some(&seq) = active.get(&g.id) else {
+            continue;
+        };
+        let target = mirror.games.get_mut(i)?;
+        let old = mirror.sessions.get_mut(seq)?;
+        let session = db.sessions.get(seq)?;
+        if target.id != g.id
+            || old.id != session.id
+            || target.running != g.running
+            || old.process != session.process
+        {
+            return None;
+        }
+        target.seconds = g.seconds;
+        old.seconds = session.seconds;
+        changes.push((i, seq, &g.id, g.seconds, session.seconds));
+    }
+    serde_json::to_string(&changes).ok()
+}
 fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) {
     let mut db = shared.lock().unwrap().clone();
     let mut active = HashMap::new();
     let mut last = Instant::now();
     let mut flush = last;
     let mut drive = drive::Service::new(&root, &proxy);
+    let mut retry_at = None;
+    let mut next_backup = Instant::now() + Duration::from_secs(3);
     loop {
         let mut push = false;
+        let mut counters = false;
         match rx.recv_timeout(Duration::from_millis(350)) {
+            Ok((false, v, _)) if v["action"] == "#flushExit" => {
+                // Stop ticking during the final commit and program replacement.
+                let result = db
+                    .save(&root)
+                    .map(|_| !drive.busy() && active.is_empty())
+                    .map_err(|e| format!("{e:#}"));
+                let (reply, answer) = mpsc::channel();
+                let _ = proxy.send_event(EventMsg::Flushed(result, reply));
+                if answer.recv().unwrap_or(true) {
+                    return;
+                }
+                continue;
+            }
+            Ok((false, v, _)) if v["action"] == "backupLibrary" => {
+                let result = db.save(&root).and_then(|_| storage::backup(&root, true));
+                let message = match result {
+                    Ok(()) => "已生成并校验 library.manual.sqlite3，可在数据目录查看".into(),
+                    Err(e) => format!("数据库备份失败 · {e:#}"),
+                };
+                let _ = proxy.send_event(EventMsg::Toast(false, message));
+            }
             Ok((false, v, _)) if v["action"] == "drive" => {
                 drive.handle(&mut db, &v);
                 push = true;
@@ -731,7 +830,18 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                 let action = v["action"].as_str().unwrap_or("");
                 let mut next = db.clone();
                 match next.apply(&root, &v, path).and_then(|m| {
-                    next.save(&root)?;
+                    if retry_at.is_some() {
+                        next.save(&root)?;
+                        retry_at = None;
+                    } else if !matches!(action, "backup" | "restore") {
+                        storage::save_change(
+                            &root,
+                            &next,
+                            action,
+                            v["id"].as_str().unwrap_or(""),
+                            &active,
+                        )?;
+                    }
                     Ok(m)
                 }) {
                     Ok(msg) => {
@@ -767,12 +877,16 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                         let _ = proxy.send_event(EventMsg::Toast(mini, msg));
                     }
                     Err(e) => {
-                        if action == "restore" {
-                            if let Ok(saved) = Library::load(&root) {
-                                db = saved;
-                                active.clear();
-                                push = true
-                            }
+                        if action == "restore"
+                            && let Ok(saved) = Library::load(&root)
+                            && let Some(game) = db.games.iter_mut().find(|g| g.id == v["id"])
+                            && let Some(saved_game) =
+                                saved.games.into_iter().find(|g| g.id == game.id)
+                        {
+                            // A failed copy can still have committed a safety backup.
+                            // Reload only that list, keeping other live timers intact.
+                            game.backups = saved_game.backups;
+                            push = true;
                         }
                         let _ =
                             proxy.send_event(EventMsg::Toast(mini, format!("操作失败 · {e:#}")));
@@ -787,8 +901,9 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
             last += Duration::from_secs(elapsed);
             let previous = active.clone();
             if db.tick(elapsed, &mut active, system::processes) {
-                push = true;
+                counters = true;
                 if previous != active {
+                    push = true;
                     drive.changed();
                     for g in &db.games {
                         if active.contains_key(&g.id) && !previous.contains_key(&g.id) {
@@ -800,26 +915,64 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                         }
                     }
                 }
-                if previous != active || flush.elapsed().as_secs() >= 15 {
-                    if let Err(e) = db.save(&root) {
-                        let _ = proxy.send_event(EventMsg::Toast(false, e.to_string()));
+                if retry_at.is_none() && (previous != active || flush.elapsed().as_secs() >= 15) {
+                    let mut changed = previous;
+                    changed.extend(active.clone());
+                    if let Err(e) = storage::checkpoint(&root, &db, &changed) {
+                        retry_at = Some(Instant::now() + Duration::from_secs(5));
+                        let _ = proxy.send_event(EventMsg::Warning(format!(
+                            "计时写入失败，将自动重试 · {e:#}"
+                        )));
                     }
                     flush = Instant::now()
                 }
             }
         }
         push |= drive.poll(&mut db);
+        if Instant::now() >= next_backup {
+            if let Err(e) = storage::backup(&root, false) {
+                let _ = proxy.send_event(EventMsg::Warning(format!("数据库自动备份失败 · {e:#}")));
+            }
+            next_backup = Instant::now() + Duration::from_secs(3600);
+        }
         if db.alarm > 0 && now() >= db.alarm {
             db.alarm = 0;
             db.alarm_length = 0;
             db.alarm_paused = 0;
-            let _ = db.save(&root);
+            if let Err(e) = db.save(&root) {
+                retry_at = Some(Instant::now() + Duration::from_secs(5));
+                let _ = proxy.send_event(EventMsg::Warning(format!(
+                    "计时器保存失败，将自动重试 · {e:#}"
+                )));
+            }
             push = true;
             let _ = proxy.send_event(EventMsg::Alarm);
         }
+        if retry_at.is_some_and(|t| Instant::now() >= t) {
+            if db.save(&root).is_ok() {
+                retry_at = None;
+                let _ = proxy.send_event(EventMsg::Warning("已恢复数据库写入".into()));
+            } else {
+                retry_at = Some(Instant::now() + Duration::from_secs(30));
+            }
+        }
+        if counters && !push {
+            if let Some(diff) = counter_patch(&db, &mut shared.lock().unwrap(), &active) {
+                let _ = proxy.send_event(EventMsg::Tick(diff));
+            } else {
+                push = true
+            }
+        }
         if push {
             *shared.lock().unwrap() = db.clone();
-            let _ = proxy.send_event(EventMsg::State(serde_json::to_string(&db).unwrap()));
+            match serde_json::to_string(&db) {
+                Ok(data) => {
+                    let _ = proxy.send_event(EventMsg::State(data));
+                }
+                Err(e) => {
+                    let _ = proxy.send_event(EventMsg::Warning(format!("界面数据生成失败 · {e}")));
+                }
+            }
         }
     }
     let _ = db.save(&root);

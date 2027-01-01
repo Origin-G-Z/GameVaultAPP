@@ -102,6 +102,7 @@ function dataPane() {
   const backups = db.games.flatMap((g) => g.backups)
   return `<div class="dataStrip">${vaultDrawing()}<div><h3>本地游戏库</h3><p>${all().length} 款游戏　·　${backups.length} 份备份</p>${btn('root', 'folder', '打开数据目录')}</div></div>
  <div class="prefGroup">${prefRow('scan', '重新扫描', '识别本机已安装的游戏和存档目录，保留已有的关联设置。', btn('scan', 'scan', '扫描'))}</div>
+ <div class="prefGroup">${prefRow('save', 'SQLite 游戏库', '启动时检查数据库，自动备份间隔 24 小时。手动备份会更新独立的 library.manual.sqlite3，不含存档文件。', btn('backupLibrary', 'save', '备份数据库'))}</div>
  <h4 class="panelLabel">已隐藏的游戏 <small>${hidden.length}</small></h4>
  <div class="hiddenShelf">${hidden.map((g) => `<div>${art(g)}<b title="${esc(g.name)}">${esc(g.name)}</b>${btn('hide', 'time', '恢复', '', '', g.id)}</div>`).join('') || '<p>没有隐藏的游戏。在启动设置里隐藏的游戏可以在此恢复。</p>'}</div>
  <div class="prefBottom">${db.track && db.background ? '关闭主窗口后仍会在托盘监测。退出程序后计时停止。' : '关闭主窗口即退出 GameVault。'}</div>`
@@ -199,12 +200,8 @@ function patchSettings() {
     }
   } else if (preferenceSection === 'data') settings('data')
   else if (preferenceSection === 'updates') {
-    const toggle = $('[data-do="autoUpdate"]')
-    if (toggle) {
-      toggle.setAttribute('aria-checked', String(db.auto_update))
-      toggle.title = db.auto_update ? '关闭启动时检查更新' : '开启启动时检查更新'
-      toggle.querySelector('span').textContent = db.auto_update ? '已开启' : '已关闭'
-    }
+    const group = $('#updateOptions')
+    if (group) group.innerHTML = updateOptions()
   }
 }
 
@@ -339,7 +336,9 @@ function updateResult() {
   }
   const hint =
     s.phase === 'ready'
-      ? '安装将重启 GameVault。原程序会备份到同一目录，游戏数据和设置将保留。'
+      ? s.automatic && db.auto_install
+        ? '完全退出且没有游戏计时或同步任务时自动安装。也可以立即重启安装。'
+        : '安装将重启 GameVault。原程序会备份到同一目录，游戏数据和设置将保留。'
       : r && !r.compatible
         ? '发布页暂无带校验信息的 x64 独立 EXE，可前往 GitHub 查看。'
         : s.checked
@@ -350,9 +349,27 @@ function updateResult() {
  ${s.error ? '<p class="updateError" role="alert">' + esc(s.error) + '</p>' : ''}
  ${r ? '<div class="releaseNotes"><b>更新说明' + (r.size ? '　·　' + (r.size / 1048576).toFixed(1) + ' MB' : '') + '</b><p>' + esc(r.notes || '发布者未填写更新说明。') + '</p></div>' : ''}`
 }
+function updateOptions() {
+  return (
+    prefRow(
+      'download',
+      '自动检查更新',
+      '启动时和运行期间每 6 小时检查正式版。',
+      toggleOption('autoUpdate', '自动检查更新', db.auto_update),
+    ) +
+    (db.auto_update
+      ? prefRow(
+          'time',
+          '自动下载并在退出时安装',
+          '仅自动检查发现的兼容版本。收至托盘不会安装，旧版程序会保留。',
+          toggleOption('autoInstall', '退出时自动安装', db.auto_install),
+        )
+      : '')
+  )
+}
 function updatesPane() {
   return `<div class="updateBanner">${logo()}<div><div class="kicker">GAMEVAULT</div><h3>当前版本　v${esc(updateStatus.current)}</h3></div><div class="space"></div><small>Windows x64</small></div>
- <div class="prefGroup">${prefRow('download', '启动时自动检查更新', '每次启动时检查正式版本，下载和重启前由你确认。', toggleOption('autoUpdate', '启动时检查更新', !!db.auto_update))}</div>
+ <div id="updateOptions" class="prefGroup">${updateOptions()}</div>
  <div id="updateResult" aria-live="polite">${updateResult()}</div>
  <div class="updateSource"><span>Origin-G-Z / GameVaultAPP</span>${btn('releasePage', 'right', '打开发布页')}</div>`
 }
@@ -377,13 +394,13 @@ window.updateReport = (status) => {
   const notice = $('#updateNotice')
   const shouldNotify =
     updateAvailable() &&
-    status.phase === 'available' &&
+    (status.phase === 'available' || status.phase === 'ready') &&
     status.automatic &&
     db?.auto_update &&
     !panel &&
     dismissedVersion !== status.release.version
   if (shouldNotify) {
-    notice.innerHTML = `<div>${ico('download', 21)}<span><b>发现新版本 v${esc(status.release.version)}</b><small>GameVault　·　正式版</small></span></div>
+    notice.innerHTML = `<div>${ico('download', 21)}<span><b>${status.phase === 'ready' ? '更新已就绪' : '发现新版本'} v${esc(status.release.version)}</b><small>${status.phase === 'ready' ? '空闲时完全退出即可安装' : 'GameVault　·　正式版'}</small></span></div>
    ${btn('laterUpdate', '', '稍后')}${btn('viewUpdate', '', '查看更新', '', 'primary')}`
   }
   notice.hidden = !shouldNotify

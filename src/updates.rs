@@ -380,7 +380,7 @@ fn replace(
     }
     Ok(())
 }
-fn install(release: &Release, bytes: &[u8]) -> Result<()> {
+fn install(release: &Release, bytes: &[u8], restart: bool) -> Result<()> {
     let current = std::env::current_exe()?;
     verify_product(&current, version(CURRENT).unwrap())
         .context("当前程序文件已变更，请重新启动后检查")?;
@@ -402,6 +402,9 @@ fn install(release: &Release, bytes: &[u8]) -> Result<()> {
         verify_bytes(release, &fs::read(&staged)?)?;
         verify_product(&staged, tag)?;
         replace(&current, &staged, &backup, |path| {
+            if !restart {
+                return Ok(());
+            }
             Command::new(path)
                 .arg("--after-update")
                 .current_dir(dir)
@@ -423,6 +426,8 @@ pub enum Event {
 #[derive(Default)]
 pub struct Updater {
     pub enabled: bool,
+    pub on_exit: bool,
+    due: Option<Instant>,
     pub automatic: bool,
     generation: u64,
     phase: &'static str,
@@ -438,15 +443,44 @@ impl Updater {
         json!({"current":CURRENT,"phase":if self.phase.is_empty(){"idle"}else{self.phase},"release":self.release,"percent":self.percent,
             "error":self.error,"checked":self.checked,"automatic":self.automatic}).to_string()
     }
-    pub fn set_enabled(&mut self, value: bool, p: &Proxy) {
-        if self.enabled == value {
-            return;
+    pub fn configure(&mut self, enabled: bool, install: bool, p: &Proxy) {
+        let initial = enabled && !self.enabled;
+        let was_install = self.on_exit;
+        self.enabled = enabled;
+        self.on_exit = enabled && install;
+        if !enabled {
+            self.due = None;
         }
-        self.enabled = value;
-        if value {
-            self.check(true, p)
-        } else if self.automatic && self.phase == "checking" {
-            self.cancel()
+        if self.automatic
+            && (!enabled
+                || (!self.on_exit && was_install && matches!(self.phase, "downloading" | "ready")))
+        {
+            self.cancel();
+        }
+        if initial {
+            self.check(true, p);
+        }
+        if self.on_exit && !was_install && self.phase == "available" {
+            self.start_download(true, p);
+        }
+    }
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.due
+            .filter(|_| self.enabled && !matches!(self.phase, "ready" | "checking" | "downloading"))
+    }
+    pub fn due_now(&self) -> bool {
+        self.wake_at().is_some_and(|t| Instant::now() >= t)
+    }
+    pub fn should_install(&self) -> bool {
+        self.enabled
+            && self.on_exit
+            && self.automatic
+            && self.phase == "ready"
+            && self.bytes.is_some()
+    }
+    pub fn after_check(&mut self, p: &Proxy) {
+        if self.on_exit && self.automatic && self.phase == "available" && self.error.is_empty() {
+            self.start_download(true, p);
         }
     }
     pub fn check(&mut self, auto: bool, p: &Proxy) {
@@ -454,6 +488,9 @@ impl Updater {
             return;
         }
         self.automatic = auto;
+        self.due = self
+            .enabled
+            .then(|| Instant::now() + Duration::from_secs(6 * 3600));
         self.generation += 1;
         let serial = self.generation;
         self.error.clear();
@@ -467,6 +504,9 @@ impl Updater {
         });
     }
     pub fn download(&mut self, p: &Proxy) {
+        self.start_download(false, p)
+    }
+    fn start_download(&mut self, automatic: bool, p: &Proxy) {
         if self.phase != "available" {
             return;
         }
@@ -474,7 +514,7 @@ impl Updater {
             return;
         };
         self.generation += 1;
-        self.automatic = false;
+        self.automatic = automatic;
         self.error.clear();
         self.percent = 0;
         self.phase = "downloading";
@@ -505,7 +545,7 @@ impl Updater {
     }
     pub fn receive(&mut self, event: Event) -> bool {
         match event {
-            Event::Checked(n, response) if n == self.generation => {
+            Event::Checked(n, response) if n == self.generation && self.phase == "checking" => {
                 self.checked = now();
                 match response {
                     Ok(Outcome::New(release)) => {
@@ -515,6 +555,9 @@ impl Updater {
                     Ok(Outcome::Current) => self.phase = "current",
                     Ok(Outcome::NoRelease) => self.phase = "empty",
                     Err(error) => {
+                        if self.enabled {
+                            self.due = Some(Instant::now() + Duration::from_secs(15 * 60));
+                        }
                         self.error = error;
                         self.phase = "failed"
                     }
@@ -523,21 +566,26 @@ impl Updater {
             Event::Progress(n, progress) if n == self.generation && self.phase == "downloading" => {
                 self.percent = progress
             }
-            Event::Downloaded(n, result) if n == self.generation => match result {
-                Ok(bytes) => {
-                    self.bytes = Some(bytes);
-                    self.phase = "ready"
+            Event::Downloaded(n, result) if n == self.generation && self.phase == "downloading" => {
+                match result {
+                    Ok(bytes) => {
+                        self.bytes = Some(bytes);
+                        self.phase = "ready"
+                    }
+                    Err(e) => {
+                        self.phase = "available";
+                        self.error = e;
+                        if self.enabled {
+                            self.due = Some(Instant::now() + Duration::from_secs(15 * 60));
+                        }
+                    }
                 }
-                Err(e) => {
-                    self.phase = "available";
-                    self.error = e
-                }
-            },
+            }
             _ => return false,
         }
         true
     }
-    pub fn install(&mut self, can_restart: bool) -> bool {
+    pub fn can_install(&mut self, can_restart: bool) -> bool {
         if self.phase != "ready" {
             return false;
         }
@@ -545,10 +593,19 @@ impl Updater {
             self.error = "请先保存助手笔记、退出正在计时的游戏并等待其他操作完成。".into();
             return false;
         }
-        if let (Some(release), Some(bytes)) = (&self.release, &self.bytes) {
-            match install(release, bytes) {
+        self.bytes.is_some() && self.release.is_some()
+    }
+    pub fn install(&mut self, restart: bool) -> bool {
+        if self.phase == "ready"
+            && let (Some(release), Some(bytes)) = (&self.release, &self.bytes)
+        {
+            match install(release, bytes, restart) {
                 Ok(()) => return true,
-                Err(e) => self.error = e.to_string(),
+                Err(e) => {
+                    // A failed unattended install must not prevent subsequent exits.
+                    self.automatic = false;
+                    self.error = e.to_string()
+                }
             }
         }
         false
@@ -574,13 +631,61 @@ mod tests {
         )?;
         let mut saved: Library = serde_json::from_slice(&serde_json::to_vec(&old)?)?;
         assert!(saved.auto_update);
+        assert!(!saved.auto_install);
+        saved.apply(
+            Path::new("."),
+            &json!({"action":"autoInstall","on":true}),
+            None,
+        )?;
+        assert!(saved.auto_install);
         assert_eq!(saved.player, "原设置");
         saved.apply(
             Path::new("."),
             &json!({"action":"autoUpdate","on":false}),
             None,
         )?;
-        assert!(!saved.auto_update);
+        assert!(!saved.auto_update && !saved.auto_install);
+        assert!(
+            saved
+                .apply(
+                    Path::new("."),
+                    &json!({"action":"autoInstall","on":true}),
+                    None
+                )
+                .is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    fn schedule_and_automatic_promotion_require_opt_in_and_idle() -> Result<()> {
+        let mut up = Updater {
+            phase: "checking",
+            automatic: true,
+            enabled: true,
+            due: Some(Instant::now()),
+            ..Default::default()
+        };
+        assert!(!up.due_now());
+        assert!(up.receive(Event::Checked(0, Err("offline".into()))));
+        let due = up.wake_at().unwrap();
+        assert!(due > Instant::now() + Duration::from_secs(14 * 60));
+        assert!(!up.due_now());
+        up.due = Some(Instant::now());
+        assert!(up.due_now());
+        up.phase = "checking";
+        let release = parse_release(&fixture())?.unwrap();
+        assert!(up.receive(Event::Checked(0, Ok(Outcome::New(release)))));
+        assert!(!up.receive(Event::Downloaded(0, Ok(vec![1]))));
+        up.phase = "downloading";
+        assert!(up.receive(Event::Downloaded(0, Ok(vec![1]))));
+        assert!(!up.should_install());
+        up.on_exit = true;
+        assert!(up.should_install() && !up.can_install(false));
+        assert!(up.can_install(true) && up.wake_at().is_none());
+        up.automatic = false;
+        assert!(!up.should_install());
+        up.cancel();
+        assert!(!up.should_install());
         Ok(())
     }
     #[test]
@@ -726,11 +831,15 @@ mod tests {
     }
     #[test]
     fn cancelled_response_cannot_trigger_update() -> Result<()> {
-        let mut state = Updater::default();
+        let mut state = Updater {
+            phase: "checking",
+            ..Updater::default()
+        };
         let release = parse_release(&fixture())?.unwrap();
         assert!(state.receive(Event::Checked(0, Ok(Outcome::New(release)))));
+        state.phase = "downloading";
         assert!(state.receive(Event::Downloaded(0, Ok(vec![1]))));
-        assert!(!state.install(false));
+        assert!(!state.can_install(false));
         assert!(state.error.contains("笔记"));
         state.cancel();
         assert!(!state.receive(Event::Downloaded(0, Ok(vec![1]))));

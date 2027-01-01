@@ -23,6 +23,18 @@ const available = {
   phase: 'available',
   release: { version: '0.9.0', notes: '<img src=x>', compatible: true, size: 4096 },
 }
+test('background installation is an independent preference, and ready messages reflect it', () => {
+  const ui = view(false)
+  assert.doesNotMatch(ui.run('updateOptions()'), /autoInstall/)
+  ui.run('db.auto_update=true')
+  assert.match(ui.run('updateOptions()'), /autoInstall/)
+  ui.run('db.auto_install=true')
+  ui.report({ ...available, phase: 'ready' })
+  assert.match(ui.run('updateResult()'), /完全退出/)
+  assert.equal(ui.notice.hidden, false)
+  ui.report({ ...available, phase: 'ready', automatic: false })
+  assert.doesNotMatch(ui.run('updateResult()'), /完全退出/)
+})
 test('only opt-in checks with an available release show a startup prompt', () => {
   const off = view(false)
   off.report(available)

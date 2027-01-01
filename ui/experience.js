@@ -460,6 +460,7 @@ function rankedGame(g, i, max) {
  <span class="rankMeter"><i class="rankFill" style="width:${((g.steam_minutes / max) * 100).toFixed(2)}%"></i></span>
  <strong>${dur(g.steam_minutes * 60)}</strong>${ico('right', 15)}</button>`
 }
+let historyLimit = 100
 function historyPage(live = false) {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
@@ -566,8 +567,10 @@ function historyPage(live = false) {
   let day = '',
     rows = ''
   if (!steam) {
-    for (const s of history) {
-      const g = game(s.id),
+    const gamesById = new Map(db.games.map((g) => [g.id, g]))
+    const sessionIndices = new Map(db.sessions.map((s, i) => [s, i]))
+    for (const s of history.slice(0, historyLimit)) {
+      const g = gamesById.get(s.id),
         when = new Date(s.start * 1000)
       const current = when.toLocaleDateString('zh-CN', {
         year: 'numeric',
@@ -579,8 +582,13 @@ function historyPage(live = false) {
         day = current
         rows += '<h4>' + day + '</h4>'
       }
-      rows += `<div class="line record">${g ? art(g) : '<span></span>'}<b>${esc(g?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${clip(when.getHours(), 2)}:${clip(when.getMinutes(), 2)} 开始</span><strong>${dur(s.seconds)}</strong></div>`
+      rows += `<div class="line record" data-session="${sessionIndices.get(s)}">${g ? art(g) : '<span></span>'}<b>${esc(g?.name || '已隐藏的游戏')}</b><code>${esc(s.process)}</code><span>${clip(when.getHours(), 2)}:${clip(when.getMinutes(), 2)} 开始</span><strong>${dur(s.seconds)}</strong></div>`
     }
+    if (history.length > historyLimit)
+      rows +=
+        '<div class="loadSessions">' +
+        btn('moreHistory', 'down', '继续显示 · 还剩 ' + (history.length - historyLimit) + ' 条') +
+        '</div>'
     rows =
       `<div class="subbar sectionTitle"><h3>游玩记录</h3><div class="space"></div>${db.sessions.length ? btn('clear', '', '清空全部本地记录', '', 'danger') : ''}</div>` +
       (rows ||

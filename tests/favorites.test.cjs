@@ -69,3 +69,15 @@ test('favorite broadcasts update star and count without rendering the homepage o
   update()
   assert.equal(exec('renders'), 2)
 })
+test('absolute timer patches preserve the hero and reject stale indices', () => {
+  const { exec, state, update } = harness()
+  state.games[0].running = 'app.exe'
+  state.sessions = [{ id: 'g1', seconds: 7 }]
+  update()
+  const renders = exec('renders')
+  exec("window.timeDelta([[0,0,'g1',120,8]])")
+  exec("window.timeDelta([[0,0,'g1',120,8],[0,0,'old',1,1],[0,3,'g1',2,2]])")
+  assert.equal(exec('db.games[0].seconds'), 120)
+  assert.equal(exec('db.sessions[0].seconds'), 8)
+  assert.equal(exec('renders'), renders)
+})
