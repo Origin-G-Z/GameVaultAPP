@@ -43,7 +43,7 @@ function helperCard() {
   card.setAttribute('aria-label', '切换游戏，当前为' + name)
   card.title = name + ' · 切换游戏（Ctrl + F）'
   card.style.setProperty('--scene', 'url(' + img + ')')
-  card.innerHTML = `<span class="fieldBadge"><i></i>${esc(status)}</span>
+  card.innerHTML = `<span class="fieldBadge"><i></i>${esc(status)}<span id="fieldSession"></span></span>
  <strong>${esc(name)}</strong><span class="changeLabel">${ico('swap', 14)}切换游戏</span>
  <span class="fieldSearch">${ico('search', 18)}</span>`
   const controls = g
@@ -65,7 +65,7 @@ function helper(force = false) {
     main.innerHTML = `<section id="fieldHome">
    <button id="switchGame" data-do="chooseGame" aria-haspopup="dialog" aria-controls="fieldPicker" aria-expanded="false"></button>
    <div class="fieldTabs">
-   ${btn('helperTools', 'note', '笔记与计时')}${btn('helperGuides', 'book', '游戏攻略')}<i></i></div>
+   ${btn('helperTools', 'note', '笔记')}${btn('helperGuides', 'book', '攻略')}${btn('helperLens', 'photos', '翻译')}${btn('helperHardware', 'time', '监测')}<i></i></div>
    <section id="toolPanel">
     <div class="chronometer">
      <div class="chronoTop"><div class="timerFace">
@@ -82,6 +82,7 @@ function helper(force = false) {
     <div class="memoSurface"><textarea id="memo" aria-label="随手记" spellcheck="false" maxlength="12000" placeholder="记下任务进度、坐标或下一步计划…"></textarea><div><small id="noteSize"></small><span>Ctrl + S</span></div></div>
     <div class="logActions"><div id="fieldLinks"></div>${btn('note', 'check', '保存笔记', '', 'primary')}</div></div>
    </section>
+   <section id="lensPanel" hidden>${lensMarkup()}</section><section id="hardwarePanel" hidden>${monitorMarkup()}</section>
    <section id="guidePanel" hidden><div class="guideTop"><span>${ico('external', 15)}在浏览器中打开攻略</span>${btn('guideLookup', 'search', '联网搜索', '', 'primary')}</div><div id="guideBody"></div></section></section>
    <section id="fieldPicker" role="dialog" aria-label="选择游戏" hidden>
     <div class="pickerTitle">${btn('cancelPick', 'left', '', '返回助手')}<b>切换游戏</b><div class="space"></div><span id="matchCount"></span></div>
@@ -117,6 +118,7 @@ function helper(force = false) {
     if (selectingGame()) renderChoices(true)
   }
   updateClock()
+  refreshSession()
   updateNote()
 }
 let reportedDirty = false
@@ -158,6 +160,7 @@ function selectForHelper(id) {
     $('#memo').value = noteFor(id)
     dirty = false
     helperCard()
+    refreshSession()
     updateNote()
     updateGuideView()
     animateIn(
@@ -443,15 +446,21 @@ window.lookupGame = (id) => {
 function helperTab(mode, move = true) {
   helperMode = mode
   const reading = mode === 'guides'
-  $('#toolPanel').hidden = reading
+  $('#toolPanel').hidden = mode !== 'tools'
   $('#guidePanel').hidden = !reading
-  $('.fieldTabs').classList.toggle('reading', reading)
-  for (const b of $$('.fieldTabs button'))
-    b.setAttribute('aria-pressed', String((b.dataset.do === 'helperGuides') === reading))
+  $('#lensPanel').hidden = mode !== 'lens'
+  $('#hardwarePanel').hidden = mode !== 'hardware'
+  const index = ['tools', 'guides', 'lens', 'hardware'].indexOf(mode)
+  $('.fieldTabs').style.setProperty('--tab-index', index)
+  $$('.fieldTabs button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)))
+  if (mode === 'hardware') {
+    refreshSession()
+    pollHardware()
+  }
   updateGuideView()
   if (move)
     animateIn(
-      $(reading ? '#guidePanel' : '#toolPanel'),
+      $(['#toolPanel', '#guidePanel', '#lensPanel', '#hardwarePanel'][index]),
       [
         { opacity: 0.3, transform: 'translateX(' + (reading ? 10 : -10) + 'px)' },
         { opacity: 1, transform: 'none' },
@@ -496,6 +505,12 @@ function assistantAction(action, val) {
       break
     case 'note':
       saveNote()
+      break
+    case 'helperLens':
+      helperTab('lens')
+      break
+    case 'helperHardware':
+      helperTab('hardware')
       break
     case 'helperTools':
       helperTab('tools')

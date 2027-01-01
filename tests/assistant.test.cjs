@@ -39,6 +39,7 @@ function setup() {
   const run = (s) => vm.runInContext(s, context)
   const app = read('app')
   run(read('journal'))
+  run(read('field'))
   run(app.slice(app.indexOf('function matches('), app.indexOf('function games()')))
   run(read('assistant'))
   run('helperCard=()=>{};updateGuideView=()=>{}')

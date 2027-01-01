@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; form-action 'none'; base-uri 'none'"
     />
     <title>GameVault</title>
     <link rel="stylesheet" href="/app.css" />
@@ -15,6 +15,9 @@
     <link rel="stylesheet" href="/assistant.css" />
     <link rel="stylesheet" href="/drive.css" />
     <link rel="stylesheet" href="/journal.css" />
+    <link rel="stylesheet" href="/release.css" />
+    <script src="/field.js" defer></script>
+    <script src="/annual.js" defer></script>
     <script src="/journal.js" defer></script>
     <script src="/drive.js" defer></script>
     <script src="/assistant.js" defer></script>

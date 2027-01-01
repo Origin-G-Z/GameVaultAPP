@@ -9,6 +9,7 @@ mod folder;
 mod sync;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Previous {

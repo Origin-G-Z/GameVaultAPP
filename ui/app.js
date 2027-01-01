@@ -201,6 +201,12 @@ function toast(msg) {
 window.toast = toast
 window.done = (msg) => {
   pending = false
+  const migrationStatus = $('#migrationStatus')
+  if (migrationStatus?.dataset.busy) {
+    delete migrationStatus.dataset.busy
+    migrationStatus.textContent = msg || ''
+  }
+  if (!mini && msg?.startsWith('已匹配 ')) refreshAfter = 'importLibrary'
   finishStudio(msg)
   document.body.classList.remove('busy')
   if (msg?.includes('失败')) {
@@ -692,7 +698,7 @@ function photo(index) {
   albumIndex = (index + g.shots.length) % g.shots.length
   dialog(
     `${albumIndex + 1}  /  ${g.shots.length}　${g.name}`,
-    `<div class="photo">${btn('prev', 'left', '', '上一张')}<img src="/shot/${g.id}/${albumIndex}?v=${revision}" alt="无法显示此图片">${btn('next', 'right', '', '下一张')}</div><p>${esc(g.shots[albumIndex].split(/[\\/]/).pop())}</p>`,
+    `<div class="photo">${btn('prev', 'left', '', '上一张')}<img src="/shot/${g.id}/${albumIndex}?v=${revision}" alt="无法显示此图片">${btn('next', 'right', '', '下一张')}</div><div class="photoCaption">${btn('lensPhoto', 'scan', '截图翻译')}<p>${esc(g.shots[albumIndex].split(/[\\/]/).pop())}</p></div>`,
     'lightbox',
   )
 }
@@ -806,6 +812,7 @@ window.timeDelta = (changes) => {
       if (row) row.textContent = dur(elapsed)
     }
   }
+  if (mini) refreshSession()
   if (mini || padMode) return
   if (tab === 0) updateHomeCounters()
   else if (
@@ -960,6 +967,23 @@ window.update = (state, failed) => {
 let refreshAfter = ''
 function act(action, val, anchor) {
   const data = { id: val || selected }
+  if (action.startsWith('lens')) return lensAction(action)
+  if (action === 'annual') return annualReport()
+  if (action === 'saveAnnual') return saveAnnual()
+  if (action === 'exportLibrary' || action === 'importLibrary') {
+    if (!pending) {
+      const status = $('#migrationStatus')
+      if (status) {
+        status.dataset.busy = '1'
+        status.textContent =
+          action === 'exportLibrary'
+            ? '请选择导出位置，导出结束前请保持程序运行。'
+            : '请选择迁移文件，核对匹配结果后确认导入。'
+      }
+    }
+    job(action)
+    return
+  }
   if (!mini && action.startsWith('drive') && driveAction(action, val)) return
   if (mini && assistantAction(action, val)) return
   if (!mini && journalAction(action, val)) return

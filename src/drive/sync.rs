@@ -100,8 +100,61 @@ impl Profile {
         Ok(())
     }
 }
+// Preserve the original author of imported sessions so OneDrive and repeated
+// offline transfers agree on the same (device, start, sequence) identity.
+pub(super) fn portable(db: &Library, map: &HashMap<String, String>) -> Result<Vec<Profile>> {
+    let mut peers = vec![Profile::capture(db, map)];
+    let ids: HashMap<_, _> = map.iter().map(|(key, id)| (id, key)).collect();
+    let mut imported: BTreeMap<String, Profile> = BTreeMap::new();
+    for s in &db.sessions {
+        if s.remote.is_empty() {
+            continue;
+        }
+        let Some(&key) = ids.get(&s.id) else { continue };
+        let mut parts = s.remote.split('-');
+        let device = parts.next().unwrap_or_default();
+        ensure!(
+            hex(device, 32) && parts.next().and_then(|v| v.parse().ok()) == Some(s.start),
+            "跨设备会话标识无效"
+        );
+        let seq = parts.next().context("缺少会话序号")?.parse()?;
+        let p = imported.entry(device.into()).or_insert_with(|| Profile {
+            device: device.into(),
+            ..Default::default()
+        });
+        p.plays.push(Play {
+            key: key.clone(),
+            seq,
+            start: s.start,
+            seconds: s.seconds,
+        });
+    }
+    peers.extend(imported.into_values());
+    Ok(peers)
+}
+pub(super) fn restore_profiles(
+    db: &mut Library,
+    peers: Vec<Profile>,
+    known: impl Fn(&str) -> bool,
+) -> Result<()> {
+    for p in &peers {
+        ensure!(hex(&p.device, 32), "迁移来源无效");
+        p.validate(&p.device)?;
+        ensure!(
+            p.games.keys().all(|key| known(key)) && p.plays.iter().all(|play| known(&play.key)),
+            "迁移文件包含未声明的游戏"
+        );
+    }
+    Changes {
+        peers,
+        transfer: true,
+        ..Default::default()
+    }
+    .apply(db)
+}
 #[derive(Default)]
 pub(super) struct Changes {
+    transfer: bool,
     peers: Vec<Profile>,
     files: Vec<archive::File>,
     receipts: Vec<(String, u64, String)>,
@@ -175,7 +228,12 @@ impl Changes {
                         id: g.id.clone(),
                         start: p.start,
                         seconds: 0,
-                        process: "OneDrive · 其他设备".into(),
+                        process: if self.transfer {
+                            "迁移 · 其他设备"
+                        } else {
+                            "OneDrive · 其他设备"
+                        }
+                        .into(),
                         remote,
                     });
                     db.sessions.len() - 1
@@ -219,6 +277,9 @@ impl Changes {
             {
                 b.cloud_file = file;
             }
+        }
+        if self.transfer {
+            return Ok(());
         }
         db.drive.files.clear();
         for f in self.files {

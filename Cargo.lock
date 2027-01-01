@@ -852,9 +852,10 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "0.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
+ "base64",
  "rfd",
  "rusqlite",
  "serde",
@@ -862,6 +863,7 @@ dependencies = [
  "tao",
  "url",
  "walkdir",
+ "windows",
  "windows-sys 0.61.2",
  "winreg",
  "wry",

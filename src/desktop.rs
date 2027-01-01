@@ -19,6 +19,15 @@ fn asset(url: &str, shared: &Shared) -> Response<Vec<u8>> {
             "text/html; charset=utf-8",
             include_bytes!("../ui/index.html").to_vec(),
         )),
+        "/field.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/field.js").to_vec(),
+        )),
+        "/annual.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/annual.js").to_vec(),
+        )),
+        "/release.css" => Some(("text/css", include_bytes!("../ui/release.css").to_vec())),
         "/drive.js" => Some((
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/drive.js").to_vec(),
@@ -281,6 +290,8 @@ pub fn run() -> Result<()> {
     let mut silent_sync = false;
     let mut updater = updates::Updater::default();
     let mut catalog_busy = false;
+    let hardware = hardware::sampler(proxy.clone());
+    let mut translation_busy = [false; 2];
     let mut note_dirty = false;
     let mut status_icon = tray::Tray::new(main.hwnd() as HWND, event_loop.create_proxy());
     status_icon.refresh(&shared.lock().unwrap(), false);
@@ -334,6 +345,50 @@ pub fn run() -> Result<()> {
                     let action = v["action"].as_str().unwrap_or_default();
                     match action {
                         "drive" if !small=>{let _=sender.as_ref().unwrap().send((false,v,None));}
+                        "exportLibrary"|"importLibrary" if !small=>{
+                            let dialog=FileDialog::new().add_filter("GameVault 迁移文件",&["gvpack"]);
+                            let path=if action=="exportLibrary"{
+                                dialog.set_file_name(format!("GameVault-{}.gvpack",now())).save_file()
+                            }else{dialog.pick_file()};
+                            if path.is_some(){
+                                busy+=1;
+                                let _=sender.as_ref().unwrap().send((false,v,path));
+                            }else{fire(false,"window.done('')")}
+                        }
+                        "sample" if small=>{
+                            if mini.is_visible(){let _=hardware.try_send(());}
+                        }
+                        "snip"=>{
+                            if steam_net::open("ms-screenclip:").is_err(){fire(small,"window.toast('请按 Win + Shift + S 框选截图')")}
+                        }
+                        "saveReport" if !small=>{
+                            use base64::{Engine,engine::general_purpose::STANDARD};
+                            let Some(raw)=v["png"].as_str().filter(|s|s.len()<=12_000_000) else{return};
+                            let Ok(bytes)=STANDARD.decode(raw) else{return};
+                            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n"){return}
+                            let year=v["year"].as_u64().unwrap_or_default();
+                            if let Some(file)=FileDialog::new().add_filter("PNG 图片",&["png"]).set_file_name(format!("GameVault-{year}.png")).save_file(){
+                                if !file.extension().is_some_and(|e|e.eq_ignore_ascii_case("png")){
+                                    fire(false,"window.toast('请选择 PNG 文件')");return
+                                }
+                                if fs::write(file,bytes).is_ok(){fire(false,"window.toast('已保存年度报告图片')")}
+                                else{fire(false,"window.toast('图片写入失败，请检查文件权限')")}
+                            }
+                        }
+                        "ocr"|"translate"=>{
+                            let serial=v["serial"].as_u64().unwrap_or_default();
+                            if translation_busy[small as usize]{
+                                fire(small,&format!("window.translationResult?.({serial},'busy','','上一项任务正在进行，请稍候再试')"));
+                            } else{
+                                translation_busy[small as usize]=true;
+                                let kind=action.to_owned();
+                                let p=proxy.clone();
+                                thread::spawn(move||{
+                                    let result=translate::run(&v).map_err(|e|e.to_string());
+                                    let _=p.send_event(EventMsg::Translation(small,serial,kind,result));
+                                });
+                            }
+                        }
                         "lookupMetadata" if !small=>{
                             let serial=v["serial"].as_u64().unwrap_or_default();
                             let id=v["id"].as_str().unwrap_or_default();
@@ -596,6 +651,12 @@ pub fn run() -> Result<()> {
                     let js=format!("window.timeDelta?.({data})");
                     if main_ready {fire(false,&js)}
                     if mini_ready {fire(true,&js)}
+                }
+                EventMsg::Hardware(data)=>if mini_ready&&mini.is_visible(){fire(true,&format!("window.hardwareSample?.({data})"))},
+                EventMsg::Translation(small,serial,kind,result)=>{
+                    translation_busy[small as usize]=false;
+                    let (text,error)=match result{Ok(t)=>(t,String::new()),Err(e)=>(String::new(),e)};
+                    fire(small,&format!("window.translationResult?.({serial},{},{},{})",json!(kind),json!(text),json!(error)));
                 }
                 EventMsg::Warning(message)=>fire(false,&format!("window.toast?.({})",json!(message))),
                 EventMsg::Flushed(result,reply)=>{

@@ -168,9 +168,21 @@ impl Drop for Import {
 }
 impl Import {
     pub fn prepare(root: &Path, g: &Game, key: &str, f: &File, data: &[u8]) -> Result<Self> {
+        Self::stage(root, g, key, f, data, false)
+    }
+    pub(super) fn stage(
+        root: &Path,
+        g: &Game,
+        key: &str,
+        f: &File,
+        data: &[u8],
+        portable: bool,
+    ) -> Result<Self> {
         let expected = format!("gvb1-{key}-{}-{}-{}.bin", f.stamp, f.size, sha256(data)?);
         ensure!(expected == f.name, "OneDrive 备份校验失败，请重新同步");
-        vault::validate(root, &g.save)?;
+        if !portable || !g.save.as_os_str().is_empty() {
+            vault::validate(root, &g.save)?;
+        }
         let tmp = root.join(format!("import-{}.partial", device_id()?));
         fs::create_dir(&tmp)?;
         let item = Self {
@@ -182,6 +194,7 @@ impl Import {
                 source: g.save.clone(),
                 safety: false,
                 downloaded: true,
+                portable,
                 cloud_file: f.name.clone(),
             },
             tmp,
@@ -189,7 +202,10 @@ impl Import {
         extract(&item.tmp, data, f.size)?;
         Ok(item)
     }
-    pub fn commit(mut self, root: &Path, db: &mut Library) -> Result<()> {
+    pub fn commit(self, root: &Path, db: &mut Library) -> Result<()> {
+        self.commit_path(root, db).map(|_| ())
+    }
+    pub(super) fn commit_path(mut self, root: &Path, db: &mut Library) -> Result<PathBuf> {
         ensure!(
             keys(db)?.get(&self.key) == Some(&self.id),
             "游戏关联已变化，请重新同步"
@@ -211,11 +227,12 @@ impl Import {
         {
             self.backup.stamp += 1;
         }
-        fs::rename(&self.tmp, base.join(self.backup.stamp.to_string()))?;
+        let destination = base.join(self.backup.stamp.to_string());
+        fs::rename(&self.tmp, &destination)?;
         self.tmp.clear();
         g.backups.push(self.backup.clone());
         g.backups.sort_by_key(|b| std::cmp::Reverse(b.stamp));
-        Ok(())
+        Ok(destination)
     }
 }
 

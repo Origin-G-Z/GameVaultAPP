@@ -1,0 +1,425 @@
+.fieldTabs button {
+  padding: 0 6px;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+.fieldTabs > i {
+  width: 25%;
+  translate: calc(var(--tab-index, 0) * 100%) 0;
+}
+#fieldSession {
+  font: 700 12px Consolas;
+  letter-spacing: 0;
+}
+#lensPanel,
+#hardwarePanel {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+#hardwarePanel {
+  padding: 16px 18px;
+  background: radial-gradient(ellipse at 0 0, #2c353e8a, transparent 60%);
+}
+.lens {
+  display: grid;
+  gap: 10px;
+  padding: 15px 18px;
+}
+.lensSource {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(125deg, #2c3239, #1b1e21);
+  border: 1px dashed #ffffff45;
+  min-height: 78px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.lensSource > span {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 14px;
+  align-items: center;
+}
+.lensSource > span svg {
+  color: var(--accent);
+  grid-row: span 2;
+}
+.lensSource > span b {
+  font-size: 13px;
+}
+.lensSource canvas {
+  max-width: 100%;
+  max-height: 120px;
+}
+.lensSource canvas:not([hidden]) + span {
+  display: none;
+}
+.lensBar,
+.lensLanguage,
+.liveHead,
+#liveSession,
+#liveShortcuts,
+.photoCaption,
+.yearTools {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.lensBar button,
+#liveShortcuts button,
+.photoCaption button {
+  padding: 0 10px;
+  font-size: 12px;
+  height: 30px;
+  gap: 4px;
+}
+.lensBar button svg,
+#liveShortcuts button svg {
+  width: 14px;
+}
+.lensBar button:disabled {
+  opacity: 0.5;
+}
+.lensBar small,
+.liveInfo,
+#lensStatus {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #aeb4bf;
+}
+.lensLanguage {
+  color: var(--accent);
+}
+.lensLanguage select {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  height: 30px;
+  font-size: 13px;
+  color: #f4f5fa;
+}
+.lens textarea {
+  width: 100%;
+  padding: 10px 12px;
+  min-height: 68px;
+  resize: vertical;
+  border: 1px solid #464c52;
+  background: #111417;
+  line-height: 1.55;
+  font-size: 14px;
+  border-radius: 4px;
+  user-select: text;
+}
+.lens textarea:focus {
+  border-color: var(--accent);
+}
+.lens #lensResult {
+  color: #171a20;
+  background: #e9ebe6;
+  border-left: 4px solid var(--accent);
+  min-height: 78px;
+}
+.lensDialog {
+  width: min(660px, 90vw);
+}
+.lensDialog .lens {
+  padding: 0;
+}
+.lensDialog .lensSource canvas {
+  max-height: 185px;
+}
+.mini #fieldHome:has(#lensPanel:not([hidden])) #switchGame {
+  height: 92px;
+  gap: 3px;
+  padding-block: 6px;
+}
+.mini #fieldHome:has(#lensPanel:not([hidden])) #switchGame strong {
+  -webkit-line-clamp: 1;
+}
+.mini .lens {
+  gap: 8px;
+  padding: 12px 15px;
+}
+.mini .lensSource {
+  min-height: 62px;
+}
+.mini .lensSource canvas {
+  max-height: 79px;
+}
+.mini .lens textarea {
+  min-height: 60px;
+}
+.mini .lens #lensResult {
+  min-height: 69px;
+}
+.photoCaption {
+  padding: 0 12px;
+}
+.photoCaption p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.liveHead .kicker {
+  font-size: 13px;
+  letter-spacing: 1px;
+}
+.liveHead small {
+  font: 12px Consolas;
+}
+.liveMetrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin: 14px 0;
+}
+.liveMetrics > div {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 12px 14px;
+  min-height: 103px;
+  border-radius: 5px;
+  border: 1px solid #ffffff15;
+  background: #ffffff06;
+}
+.liveMetrics > div:before {
+  position: absolute;
+  content: '';
+  inset: 0;
+  background: repeating-linear-gradient(#ffffff09 0 1px, transparent 1px 15px);
+  mask-image: linear-gradient(transparent 40%, black);
+}
+.liveMetrics small {
+  font-size: 12px;
+  display: block;
+  color: #b5bec9;
+}
+.liveMetrics strong {
+  font:
+    700 21px/1.5 Consolas,
+    'Microsoft YaHei UI';
+  white-space: nowrap;
+}
+.liveMetrics #value-ram {
+  font-size: 16px;
+}
+.liveMetrics svg {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 36px;
+  width: 100%;
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: none;
+  stroke-linejoin: round;
+}
+.liveMetrics > div:nth-child(even) svg {
+  stroke: #8bdbcc;
+}
+#liveSession {
+  padding: 8px 14px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 12%, #15181b), #181c20);
+  border-left: 3px solid var(--accent);
+  justify-content: space-between;
+}
+#liveSession strong {
+  font: 700 21px Consolas;
+  color: var(--accent);
+}
+#liveShortcuts {
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.liveInfo {
+  font-size: 11px;
+}
+.transferBox {
+  padding: 15px 17px;
+  margin-top: 12px;
+}
+.transferBox p {
+  margin-top: 6px;
+}
+.transferBox .actions {
+  flex-wrap: wrap;
+}
+.annualEntry {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, #191b20);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.dialog.yearDialog {
+  width: min(1010px, 94vw);
+  padding: 0;
+  position: relative;
+  background: #1a1d21;
+  --pad: clamp(22px, 3vw, 44px);
+}
+.yearDialog > .title {
+  position: absolute;
+  right: 30px;
+  top: 20px;
+  z-index: 2;
+}
+.yearDialog > .title h2 {
+  display: none;
+}
+.yearDialog > .title button,
+.yearTools button,
+.yearTools select {
+  background: #17191dd9;
+  border: 1px solid #ffffff35;
+  font-size: 13px;
+}
+.yearLandscape {
+  position: relative;
+  isolation: isolate;
+  background-image:
+    linear-gradient(90deg, #10151cee, transparent 83%),
+    linear-gradient(0deg, #1a1d21, transparent 66%, #0d111850), var(--art), url(/ridge);
+  background-size: cover;
+  background-position: center;
+  padding: clamp(78px, 10vh, 125px) var(--pad) 28px;
+}
+.yearCode {
+  font: bold 17px Consolas;
+  color: var(--accent);
+  letter-spacing: 2px;
+  padding-left: 13px;
+  border-left: 6px solid;
+}
+.yearLandscape h2 {
+  font-size: 36px;
+  line-height: 1.1;
+  margin: 17px 0 12px;
+  letter-spacing: -1px;
+}
+.yearLandscape h2 strong {
+  font-size: clamp(50px, 5.3vw, 86px);
+  font-variant-numeric: tabular-nums;
+}
+.yearLandscape h2 small {
+  color: var(--accent);
+  font-size: 24px;
+  margin-left: 10px;
+}
+.yearLandscape p {
+  color: #f2f4f8;
+  font-weight: 600;
+}
+.yearTools {
+  position: absolute;
+  right: 74px;
+  top: 20px;
+}
+.yearContent {
+  padding: 0 var(--pad) 18px;
+}
+.yearStats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) 1.25fr;
+  padding: 18px 0;
+  border-block: 1px solid #ffffff16;
+}
+.yearStats div + div {
+  padding-left: 22px;
+  border-left: 1px solid #ffffff16;
+}
+.yearStats b {
+  display: block;
+  margin-top: 4px;
+  font-size: clamp(14px, 1.3vw, 21px);
+}
+.yearGrid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 34px;
+  margin: 21px 0;
+}
+.yearGrid h3 {
+  margin-bottom: 12px;
+  font-size: 16px;
+  letter-spacing: 1px;
+}
+.yearGrid h3 small {
+  color: var(--accent);
+  font: 11px Consolas;
+}
+.yearMonths {
+  display: flex;
+  gap: 6px;
+  margin: 20px 0 26px;
+}
+.yearMonths > div {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  flex-direction: column;
+  height: 112px;
+  background: #ffffff08;
+  position: relative;
+}
+.yearMonths i {
+  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 38%, #1c2022));
+  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% 100%, 0 100%);
+  min-height: 2px;
+}
+.yearMonths > div:hover i {
+  filter: brightness(1.25);
+}
+.yearMonths small {
+  position: absolute;
+  bottom: -20px;
+  align-self: center;
+  font: 12px Consolas;
+}
+.yearRank {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid #ffffff10;
+  font-size: 13px;
+}
+.yearRank em {
+  font: bold 14px Consolas;
+  color: #a4a8b0;
+}
+.yearRank:first-of-type em {
+  color: var(--accent);
+}
+.yearRank b {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+}
+.yearGrid > div {
+  min-width: 0;
+}
+.yearFoot {
+  border-top: 1px solid #ffffff16;
+  padding-top: 12px;
+}
+.dialog .yearFoot {
+  font-size: 12px;
+}
+@media (max-height: 570px) {
+  .liveMetrics > div {
+    padding: 8px 10px;
+    min-height: 89px;
+  }
+  .liveMetrics svg {
+    height: 30px;
+  }
+  .lens {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+}

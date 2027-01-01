@@ -4,6 +4,7 @@ mod catalog;
 mod desktop;
 mod drive;
 mod guides;
+mod hardware;
 mod http;
 mod saves;
 mod scan;
@@ -12,6 +13,7 @@ mod steam_cache;
 mod steam_net;
 mod storage;
 mod system;
+mod translate;
 mod tray;
 mod updates;
 mod vault;
@@ -708,6 +710,8 @@ impl Library {
 }
 #[derive(Debug)]
 enum EventMsg {
+    Hardware(String),
+    Translation(bool, u64, String, Result<String, String>),
     Catalog(u64, Result<catalog::Metadata, String>),
     Drive(String),
     Update(updates::Event),
@@ -764,6 +768,7 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
     let mut last = Instant::now();
     let mut flush = last;
     let mut drive = drive::Service::new(&root, &proxy);
+    let mut transfer = drive::transfer::Service::default();
     let mut retry_at = None;
     let mut next_backup = Instant::now() + Duration::from_secs(3);
     loop {
@@ -790,6 +795,14 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
                     Err(e) => format!("数据库备份失败 · {e:#}"),
                 };
                 let _ = proxy.send_event(EventMsg::Toast(false, message));
+            }
+            Ok((false, v, path))
+                if v["action"] == "exportLibrary" || v["action"] == "importLibrary" =>
+            {
+                if let Err(e) = transfer.start(&root, path, v["action"] == "exportLibrary", &mut db)
+                {
+                    let _ = proxy.send_event(EventMsg::Toast(false, format!("迁移失败 · {e:#}")));
+                }
             }
             Ok((false, v, _)) if v["action"] == "drive" => {
                 drive.handle(&mut db, &v);
@@ -929,6 +942,16 @@ fn worker(root: PathBuf, shared: Shared, rx: mpsc::Receiver<Job>, proxy: Proxy) 
             }
         }
         push |= drive.poll(&mut db);
+        if let Some((changed, result)) = transfer.poll(&mut db, &root) {
+            if changed {
+                drive.changed();
+                push = true
+            }
+            let _ = proxy.send_event(EventMsg::Toast(
+                false,
+                result.unwrap_or_else(|e| format!("迁移失败 · {e:#}")),
+            ));
+        }
         if Instant::now() >= next_backup {
             if let Err(e) = storage::backup(&root, false) {
                 let _ = proxy.send_event(EventMsg::Warning(format!("数据库自动备份失败 · {e:#}")));

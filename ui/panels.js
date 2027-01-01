@@ -103,6 +103,7 @@ function dataPane() {
   return `<div class="dataStrip">${vaultDrawing()}<div><h3>本地游戏库</h3><p>${all().length} 款游戏　·　${backups.length} 份备份</p>${btn('root', 'folder', '打开数据目录')}</div></div>
  <div class="prefGroup">${prefRow('scan', '重新扫描', '识别本机已安装的游戏和存档目录，保留已有的关联设置。', btn('scan', 'scan', '扫描'))}</div>
  <div class="prefGroup">${prefRow('save', 'SQLite 游戏库', '启动时检查数据库，自动备份间隔 24 小时。手动备份会更新独立的 library.manual.sqlite3，不含存档文件。', btn('backupLibrary', 'save', '备份数据库'))}</div>
+ <div class="prefGroup transferBox"><b>跨设备迁移</b><p>迁移资料、状态、收藏、笔记、游玩记录和存档备份。请妥善保管未加密的迁移文件。新电脑上先扫描游戏，导入后手动恢复存档。</p><div class="actions">${btn('exportLibrary', 'download', '导出迁移文件')}${btn('importLibrary', 'folder', '导入并匹配')}</div><p id="migrationStatus" role="status"></p></div>
  <h4 class="panelLabel">已隐藏的游戏 <small>${hidden.length}</small></h4>
  <div class="hiddenShelf">${hidden.map((g) => `<div>${art(g)}<b title="${esc(g.name)}">${esc(g.name)}</b>${btn('hide', 'time', '恢复', '', '', g.id)}</div>`).join('') || '<p>没有隐藏的游戏。在启动设置里隐藏的游戏可以在此恢复。</p>'}</div>
  <div class="prefBottom">${db.track && db.background ? '关闭主窗口后仍会在托盘监测。退出程序后计时停止。' : '关闭主窗口即退出 GameVault。'}</div>`
@@ -241,8 +242,11 @@ function confirmAction(what, val) {
     if (!b) return toast('备份已变化，请重新选择')
     askPanel(
       '恢复存档',
-      (b.downloaded ? '请确认此 OneDrive 备份来自可信设备。' : '') +
-        '请先退出游戏。恢复前会自动备份当前存档，随后覆盖同名文件，保留其他文件。',
+      (b.portable
+        ? '请确认迁移备份来源和目标存档目录。'
+        : b.downloaded
+          ? '请确认此 OneDrive 备份来自可信设备。'
+          : '') + '请先退出游戏。恢复前会自动备份当前存档，随后覆盖同名文件，保留其他文件。',
       'doRestore',
       '恢复这份备份',
       val,
@@ -262,6 +266,12 @@ function confirmAction(what, val) {
   }
 }
 function backPanel() {
+  if (modal === 'translate') {
+    lensSerial++
+    if (game(selected)?.shots?.length) photo(albumIndex)
+    else hide()
+    return
+  }
   if (modal === 'catalog') {
     if (game(selected)) details(selected)
     else hide()

@@ -75,6 +75,8 @@ pub struct Backup {
     pub cloud_file: String,
     #[serde(default)]
     pub downloaded: bool,
+    #[serde(default)]
+    pub portable: bool,
 }
 pub fn backup(root: &Path, g: &Game, safety: bool) -> Result<Backup> {
     validate(root, &g.save)?;
@@ -102,6 +104,7 @@ pub fn backup(root: &Path, g: &Game, safety: bool) -> Result<Backup> {
         safety,
         cloud_file: String::new(),
         downloaded: false,
+        portable: false,
     })
 }
 pub fn restore(root: &Path, g: &Game, stamp: u64) -> Result<()> {
@@ -110,7 +113,10 @@ pub fn restore(root: &Path, g: &Game, stamp: u64) -> Result<()> {
         .iter()
         .find(|b| b.stamp == stamp)
         .context("找不到备份")?;
-    ensure!(b.source == g.save, "存档目录已改变，请先选回原目录");
+    ensure!(
+        b.source == g.save || b.portable && b.source.as_os_str().is_empty(),
+        "存档目录已改变，请先选回原目录"
+    );
     validate(root, &g.save)?;
     let from = root.join("backups").join(&g.id).join(stamp.to_string());
     let mut bytes = 0;
