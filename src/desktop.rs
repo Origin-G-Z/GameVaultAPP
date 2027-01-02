@@ -762,6 +762,7 @@ pub fn run() -> Result<()> {
             }
         }
         if started&&!quitting{
+            if updater.tick(Instant::now()){report(&updater);}
             if updater.due_now(){updater.check(true,&proxy);report(&updater);}
             if let Some(deadline)=updater.wake_at(){*control=ControlFlow::WaitUntil(deadline)}
         }

@@ -8,6 +8,7 @@ use std::{
 use url::Url;
 use windows_sys::Win32::{Security::Cryptography::*, Storage::FileSystem::*};
 
+mod network;
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "https://github.com/Origin-G-Z/GameVaultAPP/releases";
 const API: &str = "/repos/Origin-G-Z/GameVaultAPP/releases";
@@ -35,6 +36,8 @@ pub struct Release {
     #[serde(skip)]
     asset: u64,
     #[serde(skip)]
+    download_url: String,
+    #[serde(skip)]
     digest: String,
     compatible: bool,
 }
@@ -57,6 +60,7 @@ fn parse_release(v: &Value) -> Result<Option<Release>> {
             .take(4000)
             .collect(),
         asset: 0,
+        download_url: String::new(),
         size: 0,
         digest: String::new(),
         compatible: false,
@@ -91,6 +95,7 @@ fn parse_release(v: &Value) -> Result<Option<Release>> {
                 continue;
             }
             release.asset = id;
+            release.download_url = expected;
             release.size = size as usize;
             release.digest = hash.to_ascii_lowercase();
             release.compatible = true;
@@ -118,18 +123,9 @@ fn latest_tag(location: &str) -> Result<Option<&str>> {
 }
 // The public latest-release route is enough on most launches. Only request
 // asset metadata for a newer version or when the public route is unavailable.
-fn check() -> Result<Outcome> {
-    let page = crate::http::request(
-        "github.com",
-        "/Origin-G-Z/GameVaultAPP/releases/latest",
-        "Accept: text/html\r\n",
-        "",
-        2 * 1024 * 1024,
-        true,
-        |_| true,
-    );
-    if let Ok(page) = page
-        && let Some(url) = page.redirect
+fn check(cancel: &AtomicBool, until: Instant) -> Result<Outcome> {
+    let client = network::Client::new(cancel, until)?;
+    if let Ok(url) = client.latest()
         && let Ok(tag) = latest_tag(&url)
     {
         let Some(tag) = tag else {
@@ -138,48 +134,28 @@ fn check() -> Result<Outcome> {
         if version(tag) <= version(CURRENT) {
             return Ok(Outcome::Current);
         }
-        return match check_api(&format!("/tags/{tag}")) {
-            Ok(Outcome::New(release)) if version(&release.version) == version(tag) => {
+        return match check_api(&client, &format!("/tags/{tag}"))? {
+            Outcome::New(release) if version(&release.version) == version(tag) => {
                 Ok(Outcome::New(release))
             }
-            _ => Ok(Outcome::New(Release {
-                version: tag.trim_start_matches('v').into(),
-                asset: 0,
-                size: 0,
-                digest: String::new(),
-                compatible: false,
-                notes: "暂时无法验证更新文件。请稍后重新检查或查看 GitHub 发布页。".into(),
-            })),
+            _ => bail!("GitHub 发布信息尚未同步，请稍后重试"),
         };
     }
-    check_api("/latest")
+    check_api(&client, "/latest")
 }
-fn check_api(endpoint: &str) -> Result<Outcome> {
-    let request = |relative: &str| {
-        crate::http::request(
-            "api.github.com",
-            &format!("{API}{relative}"),
-            "Accept: application/vnd.github+json\r\n",
-            "",
-            2 * 1024 * 1024,
-            false,
-            |_| true,
-        )
-    };
-    let response = request(endpoint)?;
-    match response.code {
+fn check_api(client: &network::Client<'_>, endpoint: &str) -> Result<Outcome> {
+    let (code, body) = client.metadata(endpoint)?;
+    match code {
         404 => {
-            let listing = request("?per_page=1")?;
+            let (code, listing) = client.metadata("?per_page=1")?;
             ensure!(
-                listing.code == 200 && serde_json::from_slice::<Value>(&listing.body)?.is_array(),
+                code == 200 && serde_json::from_slice::<Value>(&listing)?.is_array(),
                 "无法访问更新仓库"
             );
             Ok(Outcome::NoRelease)
         }
-        200 => parse_release(
-            &serde_json::from_slice(&response.body).context("无法读取 GitHub 发布信息")?,
-        )
-        .map(|release| release.map(Outcome::New).unwrap_or(Outcome::Current)),
+        200 => parse_release(&serde_json::from_slice(&body).context("无法读取 GitHub 发布信息")?)
+            .map(|release| release.map(Outcome::New).unwrap_or(Outcome::Current)),
         403 | 429 => bail!("GitHub 暂时限制了请求，请稍后重试"),
         code => bail!("GitHub 检查失败（HTTP {code}）"),
     }
@@ -208,50 +184,6 @@ fn redirect_target(location: &str) -> Result<(String, String)> {
     ))
 }
 
-fn download(
-    release: &Release,
-    cancel: &AtomicBool,
-    mut progress: impl FnMut(u8),
-) -> Result<Vec<u8>> {
-    ensure!(
-        release.compatible && release.size <= LIMIT,
-        "该版本没有兼容的更新文件"
-    );
-    let mut host = "api.github.com".to_string();
-    let mut path = format!("{API}/assets/{}", release.asset);
-    let mut last = 0;
-    for _ in 0..4 {
-        ensure!(!cancel.load(Ordering::Relaxed), "下载已取消");
-        let response = crate::http::request(
-            &host,
-            &path,
-            "Accept: application/octet-stream\r\n",
-            "",
-            release.size,
-            false,
-            |size| {
-                let percent = (size * 100 / release.size) as u8;
-                if percent > last {
-                    last = percent;
-                    progress(percent)
-                }
-                !cancel.load(Ordering::Relaxed)
-            },
-        )?;
-        if let Some(target) = response.redirect {
-            (host, path) = redirect_target(&target)?;
-            continue;
-        }
-        ensure!(
-            response.code == 200,
-            "下载更新失败（HTTP {}）",
-            response.code
-        );
-        verify_bytes(release, &response.body)?;
-        return Ok(response.body);
-    }
-    bail!("下载重定向过多")
-}
 pub(crate) fn sha256(bytes: &[u8]) -> Result<String> {
     let mut output = [0u8; 32];
     unsafe {
@@ -420,7 +352,8 @@ fn install(release: &Release, bytes: &[u8], restart: bool) -> Result<()> {
 #[derive(Debug)]
 pub enum Event {
     Checked(u64, Result<Outcome, String>),
-    Progress(u64, u8),
+    Progress(u64, network::Progress),
+    Interrupted(u64, Vec<u8>, String),
     Downloaded(u64, Result<Vec<u8>, String>),
 }
 #[derive(Default)]
@@ -433,15 +366,92 @@ pub struct Updater {
     phase: &'static str,
     release: Option<Release>,
     bytes: Option<Vec<u8>>,
-    percent: u8,
+    partial: Vec<u8>,
+    partial_digest: String,
+    received: usize,
+    speed: usize,
+    attempt: u8,
+    started: Option<Instant>,
+    last_progress: Option<Instant>,
+    pulse: Option<Instant>,
     error: String,
     cancel: Arc<AtomicBool>,
     checked: u64,
 }
 impl Updater {
     pub fn status(&self) -> String {
-        json!({"current":CURRENT,"phase":if self.phase.is_empty(){"idle"}else{self.phase},"release":self.release,"percent":self.percent,
-            "error":self.error,"checked":self.checked,"automatic":self.automatic}).to_string()
+        let elapsed = |at: Option<Instant>| at.map_or(0, |t| t.elapsed().as_secs());
+        let size = self.release.as_ref().map_or(0, |r| r.size);
+        let percent = if self.phase == "ready" {
+            100
+        } else if size == 0 {
+            0
+        } else {
+            (self.received * 100 / size).min(99)
+        };
+        json!({"current":CURRENT,"phase":if self.phase.is_empty(){"idle"}else{self.phase},"release":self.release,"percent":percent,
+            "received":self.received,"speed":self.speed,"attempt":self.attempt,"elapsed":elapsed(self.started),"idle":elapsed(self.last_progress),
+            "resumable":self.phase=="available"&&!self.partial.is_empty(),"error":self.error,"checked":self.checked,"automatic":self.automatic}).to_string()
+    }
+    fn begin(&mut self) -> Arc<AtomicBool> {
+        let now = Instant::now();
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.started = Some(now);
+        self.last_progress = Some(now);
+        self.pulse = Some(now + Duration::from_secs(1));
+        self.speed = 0;
+        self.attempt = 1;
+        self.received = if self.phase == "downloading" {
+            self.partial.len()
+        } else {
+            0
+        };
+        self.cancel.clone()
+    }
+    fn finish(&mut self) {
+        self.started = None;
+        self.last_progress = None;
+        self.pulse = None;
+        self.speed = 0;
+    }
+    // The UI also owns a deadline, independent of OS callbacks. A late
+    // response from a timed-out worker must never promote an installer.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let Some(started) = self.started else {
+            return false;
+        };
+        let checking = self.phase == "checking";
+        let timeout = if checking {
+            network::CHECK
+        } else {
+            network::DOWNLOAD
+        };
+        let stalled = !checking
+            && self
+                .last_progress
+                .is_some_and(|last| now >= last + network::STALL + Duration::from_secs(5));
+        if stalled || now >= started + timeout + Duration::from_secs(1) {
+            self.cancel.store(true, Ordering::Release);
+            self.generation += 1;
+            self.finish();
+            self.phase = if checking { "failed" } else { "available" };
+            self.received = 0;
+            self.error = if stalled {
+                "更新下载长时间无响应，已停止，请重试"
+            } else {
+                "网络请求超时，请检查网络后重试"
+            }
+            .into();
+            if self.enabled {
+                self.due = Some(now + Duration::from_secs(900));
+            }
+            return true;
+        }
+        if self.pulse.is_some_and(|p| p <= now) {
+            self.pulse = Some(now + Duration::from_secs(1));
+            return true;
+        }
+        false
     }
     pub fn configure(&mut self, enabled: bool, install: bool, p: &Proxy) {
         let initial = enabled && !self.enabled;
@@ -465,11 +475,14 @@ impl Updater {
         }
     }
     pub fn wake_at(&self) -> Option<Instant> {
-        self.due
-            .filter(|_| self.enabled && !matches!(self.phase, "ready" | "checking" | "downloading"))
+        self.pulse.or_else(|| {
+            self.due.filter(|_| {
+                self.enabled && !matches!(self.phase, "ready" | "checking" | "downloading")
+            })
+        })
     }
     pub fn due_now(&self) -> bool {
-        self.wake_at().is_some_and(|t| Instant::now() >= t)
+        self.started.is_none() && self.wake_at().is_some_and(|t| Instant::now() >= t)
     }
     pub fn should_install(&self) -> bool {
         self.enabled
@@ -495,11 +508,12 @@ impl Updater {
         let serial = self.generation;
         self.error.clear();
         self.phase = "checking";
-        self.percent = 0;
+        let flag = self.begin();
+        let until = Instant::now() + network::CHECK;
         self.release = None;
         let proxy = p.clone();
         thread::spawn(move || {
-            let result = check().map_err(|e| e.to_string());
+            let result = check(&flag, until).map_err(|e| e.to_string());
             let _ = proxy.send_event(EventMsg::Update(Event::Checked(serial, result)));
         });
     }
@@ -516,18 +530,27 @@ impl Updater {
         self.generation += 1;
         self.automatic = automatic;
         self.error.clear();
-        self.percent = 0;
         self.phase = "downloading";
-        self.cancel = Arc::new(AtomicBool::new(false));
-        let flag = self.cancel.clone();
+        let flag = self.begin();
+        let mut bytes = std::mem::take(&mut self.partial);
+        let until = Instant::now() + network::DOWNLOAD;
         let serial = self.generation;
         let proxy = p.clone();
         thread::spawn(move || {
-            let result = download(&release, &flag, |percent| {
-                let _ = proxy.send_event(EventMsg::Update(Event::Progress(serial, percent)));
-            })
-            .map_err(|e| e.to_string());
-            let _ = proxy.send_event(EventMsg::Update(Event::Downloaded(serial, result)));
+            let result = network::download(&release, &flag, until, &mut bytes, |progress| {
+                let _ = proxy.send_event(EventMsg::Update(Event::Progress(serial, progress)));
+            });
+            if flag.load(Ordering::Acquire) {
+                return;
+            }
+            let event = match result {
+                Ok(()) => Event::Downloaded(serial, Ok(bytes)),
+                Err(e) if !bytes.is_empty() && bytes.len() < release.size => {
+                    Event::Interrupted(serial, bytes, e.to_string())
+                }
+                Err(e) => Event::Downloaded(serial, Err(e.to_string())),
+            };
+            let _ = proxy.send_event(EventMsg::Update(event));
         });
     }
     pub fn cancel(&mut self) {
@@ -536,7 +559,10 @@ impl Updater {
         self.bytes = None;
         self.error.clear();
         self.automatic = false;
-        self.percent = 0;
+        self.partial = Vec::new();
+        self.partial_digest.clear();
+        self.received = 0;
+        self.finish();
         self.phase = if self.release.is_some() {
             "available"
         } else {
@@ -546,7 +572,17 @@ impl Updater {
     pub fn receive(&mut self, event: Event) -> bool {
         match event {
             Event::Checked(n, response) if n == self.generation && self.phase == "checking" => {
+                self.finish();
                 self.checked = now();
+                if let Ok(ref outcome) = response {
+                    if matches!(outcome,Outcome::New(r) if r.compatible&&r.digest==self.partial_digest&&self.partial.len()<r.size)
+                    {
+                        self.received = self.partial.len();
+                    } else {
+                        self.partial = Vec::new();
+                        self.partial_digest.clear();
+                    }
+                }
                 match response {
                     Ok(Outcome::New(release)) => {
                         self.release = Some(release);
@@ -564,9 +600,22 @@ impl Updater {
                 }
             }
             Event::Progress(n, progress) if n == self.generation && self.phase == "downloading" => {
-                self.percent = progress
+                self.last_progress = Some(Instant::now());
+                self.received = progress.received;
+                self.attempt = progress.attempt;
+                self.speed = progress.speed;
+            }
+            Event::Interrupted(n, bytes, error)
+                if n == self.generation && self.phase == "downloading" =>
+            {
+                if let Some(release) = &self.release {
+                    self.partial_digest = release.digest.clone();
+                }
+                self.partial = bytes;
+                return self.receive(Event::Downloaded(n, Err(error)));
             }
             Event::Downloaded(n, result) if n == self.generation && self.phase == "downloading" => {
+                self.finish();
                 match result {
                     Ok(bytes) => {
                         self.bytes = Some(bytes);
@@ -574,6 +623,7 @@ impl Updater {
                     }
                     Err(e) => {
                         self.phase = "available";
+                        self.received = self.partial.len();
                         self.error = e;
                         if self.enabled {
                             self.due = Some(Instant::now() + Duration::from_secs(15 * 60));
@@ -830,6 +880,64 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn watchdog_works_without_auto_checks_and_discards_late_events() -> Result<()> {
+        for (phase, limit) in [
+            ("checking", network::CHECK),
+            ("downloading", network::STALL + Duration::from_secs(5)),
+        ] {
+            let mut up = Updater {
+                phase,
+                ..Default::default()
+            };
+            if phase == "downloading" {
+                up.release = parse_release(&fixture())?;
+            }
+            let token = up.begin();
+            let t = up.started.unwrap();
+            assert!(up.wake_at().is_some() && !up.due_now());
+            assert!(up.tick(t + limit + Duration::from_secs(1)));
+            assert!(token.load(Ordering::Acquire));
+            assert!(up.wake_at().is_none() && !up.error.is_empty());
+            assert!(!up.receive(Event::Downloaded(0, Ok(vec![12]))));
+            assert!(!up.receive(Event::Checked(0, Ok(Outcome::Current))));
+            assert!(!up.should_install() && up.bytes.is_none());
+        }
+        Ok(())
+    }
+    #[test]
+    fn partial_bytes_are_never_installable_or_reused_for_another_digest() -> Result<()> {
+        let release = parse_release(&fixture())?.unwrap();
+        let mut up = Updater {
+            enabled: true,
+            on_exit: true,
+            automatic: true,
+            phase: "downloading",
+            release: Some(release.clone()),
+            ..Default::default()
+        };
+        up.begin();
+        assert!(up.receive(Event::Interrupted(0, vec![3; 42], "offline".into())));
+        let status: Value = serde_json::from_str(&up.status())?;
+        assert_eq!(status["received"], 42);
+        assert_eq!(status["resumable"], true);
+        assert!(!up.can_install(true) && !up.should_install());
+        up.phase = "checking";
+        assert!(up.receive(Event::Checked(0, Ok(Outcome::New(release.clone())))));
+        assert_eq!(up.partial.len(), 42);
+        let mut other = release;
+        other.digest = "b".repeat(64);
+        up.phase = "checking";
+        assert!(up.receive(Event::Checked(0, Ok(Outcome::New(other)))));
+        assert!(up.partial.is_empty());
+        up.phase = "downloading";
+        let token = up.begin();
+        up.cancel();
+        assert!(token.load(Ordering::Acquire));
+        assert!(!up.receive(Event::Interrupted(0, vec![3; 42], "offline".into())));
+        assert!(up.partial.is_empty());
+        Ok(())
+    }
+    #[test]
     fn cancelled_response_cannot_trigger_update() -> Result<()> {
         let mut state = Updater {
             phase: "checking",
@@ -849,7 +957,7 @@ mod tests {
     #[test]
     #[ignore = "live GitHub public release metadata"]
     fn github_live() -> Result<()> {
-        let response = check()?;
+        let response = check(&AtomicBool::new(false), Instant::now() + network::CHECK)?;
         println!(
             "GitHub: {}",
             match response {

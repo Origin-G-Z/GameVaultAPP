@@ -23,6 +23,34 @@ const available = {
   phase: 'available',
   release: { version: '0.9.0', notes: '<img src=x>', compatible: true, size: 4096 },
 }
+test('slow transfers show bytes even below 1 percent, allow cancellation and expose resume', () => {
+  const ui = view(true)
+  const progress = {
+    ...available,
+    phase: 'downloading',
+    release: { ...available.release, size: 13000000 },
+    percent: 0,
+    received: 2048,
+    speed: 410,
+    attempt: 1,
+    idle: 0,
+  }
+  ui.report(progress)
+  const html = ui.run('updateResult()')
+  assert.match(html, /2\.0 KB/)
+  assert.match(html, /410 B\/s/)
+  assert.match(html, /cancelUpdate/)
+  ui.report({ ...progress, idle: 6 })
+  assert.match(ui.run('updateResult()'), /6 秒未收到数据/)
+  ui.report({ ...progress, idle: 5, attempt: 2 })
+  assert.match(ui.run('updateResult()'), /手动重试/)
+  ui.report({ ...progress, phase: 'available', resumable: true, error: '断开连接' })
+  const paused = ui.run('updateResult()')
+  assert.match(paused, /已保留 2\.0 KB/)
+  assert.match(paused, /downloadUpdate/)
+  assert.doesNotMatch(paused, /restartUpdate/)
+  assert.match(ui.notice.innerHTML, /可继续下载/)
+})
 test('background installation is an independent preference, and ready messages reflect it', () => {
   const ui = view(false)
   assert.doesNotMatch(ui.run('updateOptions()'), /autoInstall/)

@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -864,6 +864,7 @@ dependencies = [
  "url",
  "walkdir",
  "windows",
+ "windows-future",
  "windows-sys 0.61.2",
  "winreg",
  "wry",

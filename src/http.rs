@@ -1,4 +1,4 @@
-//! A single HTTPS request. Redirects must be approved by the caller.
+//! Single fixed-host HTTPS requests for Steam, guides and translation. No redirects.
 use super::*;
 use std::{
     ffi::c_void,
@@ -7,7 +7,6 @@ use std::{
 use windows_sys::Win32::Networking::WinHttp::*;
 pub struct Response {
     pub code: u32,
-    pub redirect: Option<String>,
     pub body: Vec<u8>,
 }
 struct Handle(*mut c_void);
@@ -95,31 +94,7 @@ pub fn request(
         );
         let mut out = vec![];
         if code != 200 {
-            let mut redirect = None;
-            if matches!(code, 301 | 302 | 303 | 307 | 308) {
-                let mut value = vec![0u16; 8192];
-                let mut len = (value.len() * 2) as u32;
-                if WinHttpQueryHeaders(
-                    req.0,
-                    WINHTTP_QUERY_LOCATION,
-                    null(),
-                    value.as_mut_ptr().cast(),
-                    &mut len,
-                    null_mut(),
-                ) != 0
-                {
-                    redirect = Some(
-                        String::from_utf16_lossy(&value[..len as usize / 2])
-                            .trim_end_matches('\0')
-                            .to_owned(),
-                    );
-                }
-            }
-            return Ok(Response {
-                code,
-                redirect,
-                body: out,
-            });
+            return Ok(Response { code, body: out });
         }
         let mut buf = [0u8; 16384];
         loop {
@@ -135,10 +110,6 @@ pub fn request(
             ensure!(out.len() <= limit, "响应超过预定大小");
             ensure!(progress(out.len()), "已停止下载");
         }
-        Ok(Response {
-            code,
-            redirect: None,
-            body: out,
-        })
+        Ok(Response { code, body: out })
     }
 }

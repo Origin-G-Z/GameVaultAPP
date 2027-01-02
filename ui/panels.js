@@ -320,6 +320,8 @@ function updateActions() {
     release = s.release
   if (s.phase === 'checking') return btn('cancelUpdate', '', '取消')
   if (s.phase === 'downloading') return btn('cancelUpdate', '', '取消下载')
+  if (s.resumable)
+    return btn('cancelUpdate', '', '丢弃进度') + btn('downloadUpdate', 'download', '继续下载', '', 'primary')
   if (s.phase === 'ready')
     return btn('cancelUpdate', '', '丢弃下载') + btn('restartUpdate', 'check', '安装并重启', '', 'primary')
   const check = btn(
@@ -329,7 +331,34 @@ function updateActions() {
     '',
     release ? '' : 'primary',
   )
-  return check + (release?.compatible ? btn('downloadUpdate', 'download', '下载更新', '', 'primary') : '')
+  return (
+    check +
+    (release?.compatible
+      ? btn('downloadUpdate', 'download', s.error ? '重新下载' : '下载更新', '', 'primary')
+      : '')
+  )
+}
+function transferSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n < 1024) return n + ' B'
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'
+  return (n / 1048576).toFixed(2) + ' MB'
+}
+function transferHint(s) {
+  if (s.phase === 'checking') return '已等待 ' + (s.elapsed || 0) + ' 秒 · 最多约 16 秒'
+  if (s.resumable) return '已保留 ' + transferSize(s.received) + '，退出程序后清除'
+  const attempt = s.attempt === 2 ? '已重连一次 · ' : ''
+  if (s.idle >= 3)
+    return (
+      attempt + '已 ' + s.idle + ' 秒未收到数据，' + (s.attempt === 2 ? '超时后可手动重试' : '超时后自动重连')
+    )
+  if (s.received === s.release?.size && s.received) return '下载完成，正在校验文件…'
+  if (s.speed > 0) return attempt + transferSize(s.speed) + '/s'
+  if (s.attempt === 2) return '正在重新连接，尝试 2 / 2'
+  return s.received ? '正在接收数据…' : '正在连接 GitHub…'
+}
+function transferLabel(s) {
+  return transferSize(s.received) + ' / ' + transferSize(s.release?.size) + ' · ' + (s.percent || 0) + '%'
 }
 function updateResult() {
   const s = updateStatus,
@@ -337,7 +366,7 @@ function updateResult() {
   const labels = {
     idle: '尚未检查更新',
     checking: '正在检查更新…',
-    available: '发现新版本',
+    available: s.resumable ? '下载中断' : s.error ? '下载失败' : '发现新版本',
     ready: '已校验下载文件',
     downloading: '正在下载更新',
     failed: '检查失败',
@@ -345,17 +374,19 @@ function updateResult() {
     empty: '暂未发布正式版本',
   }
   const hint =
-    s.phase === 'ready'
-      ? s.automatic && db.auto_install
-        ? '完全退出且没有游戏计时或同步任务时自动安装。也可以立即重启安装。'
-        : '安装将重启 GameVault。原程序会备份到同一目录，游戏数据和设置将保留。'
-      : r && !r.compatible
-        ? '发布页暂无带校验信息的 x64 独立 EXE，可前往 GitHub 查看。'
-        : s.checked
-          ? '上次检查　' + date(s.checked)
-          : '更新来源　GitHub Releases'
+    s.phase === 'downloading' || s.phase === 'checking' || s.resumable
+      ? transferHint(s)
+      : s.phase === 'ready'
+        ? s.automatic && db.auto_install
+          ? '完全退出且没有游戏计时或同步任务时自动安装。也可以立即重启安装。'
+          : '安装将重启 GameVault。原程序会备份到同一目录，游戏数据和设置将保留。'
+        : r && !r.compatible
+          ? '发布页暂无带校验信息的 x64 独立 EXE，可前往 GitHub 查看。'
+          : s.checked
+            ? '上次检查　' + date(s.checked)
+            : '更新来源　GitHub Releases'
   return `<div class="updateLine"><div><b>${labels[s.phase] || labels.idle} ${r ? ' v' + esc(r.version) : ''}</b><p>${esc(hint)}</p></div><div class="updateButtons">${updateActions()}</div></div>
- ${s.phase === 'downloading' ? '<div class="downloadProgress"><progress max="100" value="' + s.percent + '"></progress><span>' + s.percent + '%</span></div>' : ''}
+ ${s.phase === 'downloading' || s.resumable ? '<div class="downloadProgress"><progress aria-label="下载更新" max="100" value="' + s.percent + '"></progress><span>' + esc(transferLabel(s)) + '</span></div>' : ''}
  ${s.error ? '<p class="updateError" role="alert">' + esc(s.error) + '</p>' : ''}
  ${r ? '<div class="releaseNotes"><b>更新说明' + (r.size ? '　·　' + (r.size / 1048576).toFixed(1) + ' MB' : '') + '</b><p>' + esc(r.notes || '发布者未填写更新说明。') + '</p></div>' : ''}`
 }
@@ -393,12 +424,15 @@ window.updateReport = (status) => {
   const panel = $('#updateResult')
   if (panel) {
     if (
-      previous.phase === 'downloading' &&
-      status.phase === 'downloading' &&
-      panel.querySelector('progress')
+      previous.phase === status.phase &&
+      ['checking', 'downloading'].includes(status.phase) &&
+      panel.querySelector('.updateLine p')
     ) {
-      panel.querySelector('progress').value = status.percent
-      panel.querySelector('.downloadProgress span').textContent = status.percent + '%'
+      panel.querySelector('.updateLine p').textContent = transferHint(status)
+      if (status.phase === 'downloading') {
+        panel.querySelector('progress').value = status.percent
+        panel.querySelector('.downloadProgress span').textContent = transferLabel(status)
+      }
     } else panel.innerHTML = updateResult()
   }
   const notice = $('#updateNotice')
@@ -410,7 +444,7 @@ window.updateReport = (status) => {
     !panel &&
     dismissedVersion !== status.release.version
   if (shouldNotify) {
-    notice.innerHTML = `<div>${ico('download', 21)}<span><b>${status.phase === 'ready' ? '更新已就绪' : '发现新版本'} v${esc(status.release.version)}</b><small>${status.phase === 'ready' ? '空闲时完全退出即可安装' : 'GameVault　·　正式版'}</small></span></div>
+    notice.innerHTML = `<div>${ico('download', 21)}<span><b>${status.phase === 'ready' ? '更新已就绪' : status.error ? '更新下载中断' : '发现新版本'} v${esc(status.release.version)}</b><small>${status.phase === 'ready' ? '空闲时完全退出即可安装' : status.resumable ? '已保留进度，可继续下载' : status.error ? '请检查网络后重试' : 'GameVault　·　正式版'}</small></span></div>
    ${btn('laterUpdate', '', '稍后')}${btn('viewUpdate', '', '查看更新', '', 'primary')}`
   }
   notice.hidden = !shouldNotify
